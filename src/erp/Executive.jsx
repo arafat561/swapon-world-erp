@@ -196,8 +196,6 @@ function LiveDashboard() {
   });
 
   const execDepts = USERS.filter(u => u.id !== 'dashboard' && u.id !== 'orders');
-  const hr = new Date().getHours();
-  const greet = hr < 5 ? 'শুভ রাত্রি' : hr < 12 ? 'শুভ সকাল' : hr < 16 ? 'শুভ দুপুর' : hr < 19 ? 'শুভ বিকাল' : 'শুভ সন্ধ্যা';
   const prettyDate = new Date(workDate + 'T00:00:00').toLocaleDateString('bn-BD', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   const prodP = pct(dayPcs, dailyTarget);
   const salesP = pct(sDay.amount, salesTarget);
@@ -207,7 +205,7 @@ function LiveDashboard() {
       <div className="hero">
         <div>
           <div className="hero-eyebrow">📅 {prettyDate}</div>
-          <h2>{greet}, Boss! 👑</h2>
+          <h2>Executive Dashboard</h2>
           <p>পুরো কোম্পানি এক নজরে — হাজিরা, প্রোডাকশন, সেলস, হিসাব ও প্রতিটি ডিপার্টমেন্টের কাজের লাইভ অবস্থা।</p>
         </div>
         <div className="hero-chips">

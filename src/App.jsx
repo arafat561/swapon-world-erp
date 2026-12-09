@@ -1853,8 +1853,6 @@ export default function App() {
   const attRate = workforce.length ? Math.round((workPresent / workforce.length) * 100) : 0;
   const facRate = facTotalSeats ? Math.round((facPresentCount / facTotalSeats) * 100) : 0;
 
-  const hr = new Date().getHours();
-  const greet = hr < 5 ? 'শুভ রাত্রি' : hr < 12 ? 'শুভ সকাল' : hr < 16 ? 'শুভ দুপুর' : hr < 19 ? 'শুভ বিকাল' : 'শুভ সন্ধ্যা';
   const prettyDate = new Date().toLocaleDateString('bn-BD', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
 
   const renderTaskTable = (rows, { showDept = false, canDelete = false } = {}) => (
