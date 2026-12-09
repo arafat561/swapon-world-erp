@@ -1,5 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { Bell, Send } from 'lucide-react';
+import { ERPContext, EXTRA_CSS, SafeArea, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
+import Executive from './erp/Executive.jsx';
+import { GeneralManager, HeadOfOperation, AdminExtras } from './erp/Management.jsx';
+import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDesk } from './erp/Frontline.jsx';
+import { FactoryManager, FabricStock } from './erp/Production.jsx';
+import SeniorAccounts from './erp/Accounts.jsx';
+
+// Departments allowed to send tasks to other departments
+const ASSIGNER_IDS = ['dashboard', 'manager', 'head_sales', 'creative_it', 'admin', 'cc_coordinator'];
 import {
   LayoutDashboard, Palette, Megaphone, TrendingUp,
   Headphones, UserCheck, BellRing, Factory,
@@ -78,7 +88,7 @@ const DEPT_GROUPS = [
   { label: 'Boss Master View', ids: ['dashboard'] },
   { label: 'Administration & Management', ids: ['admin', 'manager'] },
   { label: 'Sales & Marketing', ids: ['head_sales', 'marketing', 'creative_it'] },
-  { label: 'Customer Operations', ids: ['cc_coordinator', 'cc_leader_morning', 'cc_leader_evening', 'reception', 'orders'] },
+  { label: 'Customer Operations', ids: ['cc_coordinator', 'cc_leader_morning', 'cc_leader_evening', 'reception'] },
   { label: 'Production & Inventory', ids: ['factory', 'fabric_stock'] },
   { label: 'Finance', ids: ['senior_accounts'] },
 ];
@@ -389,7 +399,8 @@ const localDateStr = (d = new Date()) => {
 };
 const dateOfISO = (iso) => (iso ? localDateStr(new Date(iso)) : localDateStr());
 const isDoneStatus = (s) => s === 'Done' || s === 'Completed';
-const formatCleanTitle = (rawTitle) => (rawTitle ? rawTitle.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '') : '');
+const formatCleanTitle = (rawTitle) => (rawTitle ? rawTitle.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '').replace(/\[(FROM|DUE|TO):[^\]]*\]\s*/g, '') : '');
+const isRecordRole = (role) => typeof role === 'string' && role.startsWith('rec:');
 const num = (v) => Number(v || 0);
 const money = (v) => `৳${num(v).toLocaleString()}`;
 const healthColor = (pct, hasData) => (!hasData ? '#CBD5E1' : pct >= 70 ? '#15803D' : pct >= 40 ? '#D97706' : '#B91C1C');
@@ -913,22 +924,92 @@ export default function App() {
   // =========================================================================
   // FETCH DATA FROM SUPABASE
   // =========================================================================
-  const fetchAllData = async () => {
-    setLoading(true);
+  // Supabase returns max 1000 rows per request — read every page
+  const fetchAllRows = async (table, orderCol) => {
+    const out = [];
+    for (let from = 0; from < 50000; from += 1000) {
+      const { data, error } = await supabase.from(table).select('*').order(orderCol, { ascending: false }).range(from, from + 999);
+      if (error) { if (from === 0) return null; break; }
+      out.push(...data);
+      if (data.length < 1000) break;
+    }
+    return out;
+  };
+
+  const fetchAllData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const { data: taskData } = await supabase.from('tasks').select('*').order('id', { ascending: false });
+      const [taskData, prodData, fabData] = await Promise.all([
+        fetchAllRows('tasks', 'id'),
+        fetchAllRows('factory_production', 'created_at'),
+        fetchAllRows('fabric_stock', 'created_at'),
+      ]);
       if (taskData) setTasks(taskData);
-      const { data: prodData } = await supabase.from('factory_production').select('*').order('created_at', { ascending: false });
       if (prodData) setFactoryList(prodData);
-      const { data: fabData } = await supabase.from('fabric_stock').select('*').order('created_at', { ascending: false });
       if (fabData) setFabricList(fabData);
-      const { data: ordData } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
-      if (ordData) setOrdersList(ordData);
+      if (!silent) {
+        const { data: ordData } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
+        if (ordData) setOrdersList(ordData);
+      }
     } catch (err) {
       console.error('Fetch error:', err);
-      notify('ডেটা লোড করা যায়নি। ইন্টারনেট সংযোগ চেক করুন।');
+      if (!silent) notify('ডেটা লোড করা যায়নি। ইন্টারনেট সংযোগ চেক করুন।');
     }
-    setLoading(false);
+    if (!silent) setLoading(false);
+  };
+
+  // =========================================================================
+  // GENERIC RECORD STORE — rows in `tasks` with role "rec:<collection>" and JSON in title.
+  // Lets every department save new kinds of data without changing the database.
+  // =========================================================================
+  const records = useMemo(() => tasks.filter(t => isRecordRole(t.role)).map(t => {
+    let d = {};
+    try { d = JSON.parse(t.title); } catch (e) { d = {}; }
+    return { ...d, _id: t.id, _col: t.role.slice(4), _created: t.created_at };
+  }), [tasks]);
+  const recordsByCol = useMemo(() => {
+    const m = {};
+    records.forEach(r => { (m[r._col] = m[r._col] || []).push(r); });
+    return m;
+  }, [records]);
+  const getRecords = (col) => recordsByCol[col] || [];
+  const stripMeta = (data) => {
+    const o = {};
+    Object.keys(data || {}).forEach(k => { if (!k.startsWith('_')) o[k] = data[k]; });
+    return o;
+  };
+  const addRecord = async (col, data) => {
+    const { data: rows, error } = await supabase.from('tasks')
+      .insert([{ role: `rec:${col}`, title: JSON.stringify(stripMeta(data)), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), status: 'rec' }])
+      .select();
+    if (!error && rows) { setTasks(prev => [rows[0], ...prev]); return rows[0]; }
+    notify('সেভ হয়নি! ইন্টারনেট চেক করে আবার চেষ্টা করুন।');
+    return null;
+  };
+  const updateRecord = async (id, patch) => {
+    const cur = records.find(r => r._id === id);
+    const next = JSON.stringify({ ...stripMeta(cur), ...stripMeta(patch) });
+    const { error } = await supabase.from('tasks').update({ title: next }).eq('id', id);
+    if (!error) { setTasks(prev => prev.map(t => (t.id === id ? { ...t, title: next } : t))); return true; }
+    notify('আপডেট হয়নি!');
+    return false;
+  };
+  const deleteRecord = async (id, skipConfirm = false) => {
+    if (!skipConfirm && !window.confirm('এই রেকর্ডটি ডিলিট করতে চান?')) return false;
+    const { error } = await supabase.from('tasks').delete().eq('id', id);
+    if (!error) { setTasks(prev => prev.filter(t => t.id !== id)); return true; }
+    notify('ডিলিট করা যায়নি!');
+    return false;
+  };
+  const getConfig = (key, def) => {
+    const r = getRecords('config').filter(c => c.key === key).sort((a, b) => b._id - a._id)[0];
+    return r && r.value !== undefined ? r.value : def;
+  };
+  const setConfig = async (key, value) => {
+    const r = getRecords('config').filter(c => c.key === key).sort((a, b) => b._id - a._id)[0];
+    const ok = r ? await updateRecord(r._id, { key, value }) : !!(await addRecord('config', { key, value }));
+    if (ok) notify('সেটিং সেভ হয়েছে ✓', 'ok');
+    return ok;
   };
 
   useEffect(() => {
@@ -955,11 +1036,54 @@ export default function App() {
         console.error('Attendance parse error:', e);
       }
     } else {
-      setHeadOfficeRoster(DEFAULT_HEAD_OFFICE_ROSTER);
-      setAfternoonRoster(DEFAULT_AFTERNOON_ROSTER);
-      setFactoryAttRoster(DEFAULT_FACTORY_ATTENDANCE);
+      setHeadOfficeRoster(getConfig('roster_ho', DEFAULT_HEAD_OFFICE_ROSTER));
+      setAfternoonRoster(getConfig('roster_af', DEFAULT_AFTERNOON_ROSTER));
+      setFactoryAttRoster(getConfig('roster_factory', DEFAULT_FACTORY_ATTENDANCE));
     }
+    // eslint-disable-next-line
   }, [selectedHistoryDate, tasks, todayStr]);
+
+  const attendanceSaved = tasks.some(
+    t => t.role === 'attendance_sheet' && t.title.startsWith(`[${selectedHistoryDate || todayStr}] [ATTENDANCE_DATA]`)
+  );
+
+  // =========================================================================
+  // NOTIFICATIONS — tasks sent to my department by someone else
+  // =========================================================================
+  const [bellOpen, setBellOpen] = useState(false);
+  const [seenIds, setSeenIds] = useState([]);
+  const knownIncoming = useRef(null);
+  useEffect(() => {
+    if (!currentUser) return;
+    try { setSeenIds(JSON.parse(localStorage.getItem(`swerp_seen_${currentUser.id}`) || '[]')); } catch (e) { setSeenIds([]); }
+    knownIncoming.current = null;
+    const iv = setInterval(() => fetchAllData(true), 45000);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line
+  }, [currentUser]);
+  const incoming = currentUser
+    ? tasks.filter(t => !isRecordRole(t.role) && t.role === currentUser.id && /\[FROM:/.test(t.title || '')).map(parseTask)
+      .filter(t => t.from !== currentUser.id).sort((a, b) => b.id - a.id)
+    : [];
+  const unseen = incoming.filter(t => !seenIds.includes(t.id));
+  useEffect(() => {
+    if (!currentUser) return;
+    const ids = incoming.map(t => t.id);
+    if (knownIncoming.current) {
+      const fresh = incoming.filter(t => !knownIncoming.current.includes(t.id));
+      if (fresh.length) {
+        notify(`🔔 নতুন কাজ এসেছে: ${fresh[0].text.slice(0, 60)}`, 'ok');
+        try { if (window.Notification && Notification.permission === 'granted') new Notification("Swapon's World ERP — নতুন কাজ", { body: fresh[0].text }); } catch (e) { /* ignore */ }
+      }
+    }
+    if (tasks.length) knownIncoming.current = ids;
+    // eslint-disable-next-line
+  }, [tasks, currentUser]);
+  const markAllSeen = () => {
+    const ids = [...new Set([...seenIds, ...incoming.map(t => t.id)])];
+    setSeenIds(ids);
+    localStorage.setItem(`swerp_seen_${currentUser.id}`, JSON.stringify(ids));
+  };
 
   // =========================================================================
   // DATE HELPERS
@@ -973,7 +1097,7 @@ export default function App() {
 
   const matchesSelectedDate = (recordDate) => !selectedHistoryDate || recordDate === selectedHistoryDate;
 
-  const regularTasks = tasks.filter(t => t.role !== 'attendance_sheet');
+  const regularTasks = tasks.filter(t => t.role !== 'attendance_sheet' && !isRecordRole(t.role));
 
   const getEntryCountForDate = (dateStr) => {
     if (activeDeptId === 'factory') return factoryList.filter(f => f.production_date === dateStr).length;
@@ -1186,6 +1310,43 @@ export default function App() {
     const { error } = await supabase.from('factory_production').delete().eq('id', id);
     if (!error) setFactoryList(prev => prev.filter(f => f.id !== id));
     else notify('ডিলিট করা যায়নি!');
+  };
+  const addProduction = async (payload) => {
+    const { data, error } = await supabase.from('factory_production').insert([payload]).select();
+    if (!error && data) { setFactoryList(prev => [data[0], ...prev]); return true; }
+    notify('প্রোডাকশন সেভ হয়নি!');
+    return false;
+  };
+  const updateProduction = async (id, patch) => {
+    const { error } = await supabase.from('factory_production').update(patch).eq('id', id);
+    if (!error) { setFactoryList(prev => prev.map(f => (f.id === id ? { ...f, ...patch } : f))); notify('আপডেট হয়েছে ✓', 'ok'); return true; }
+    notify('আপডেট হয়নি!');
+    return false;
+  };
+  const addFabric = async (payload) => {
+    const { data, error } = await supabase.from('fabric_stock').insert([payload]).select();
+    if (!error && data) { setFabricList(prev => [data[0], ...prev]); return data[0]; }
+    notify('স্টক সেভ হয়নি!');
+    return null;
+  };
+  const updateFabric = async (id, patch) => {
+    const { data, error } = await supabase.from('fabric_stock').update(patch).eq('id', id).select();
+    if (!error) {
+      setFabricList(prev => prev.map(f => (f.id === id ? (data && data[0]) || { ...f, ...patch } : f)));
+      return true;
+    }
+    notify('আপডেট হয়নি!');
+    return false;
+  };
+  const deleteFabric = async (id) => {
+    if (!window.confirm('এই কাপড়ের লট স্থায়ীভাবে ডিলিট করতে চান?')) return;
+    const { error } = await supabase.from('fabric_stock').delete().eq('id', id);
+    if (!error) setFabricList(prev => prev.filter(f => f.id !== id));
+    else notify('ডিলিট করা যায়নি!');
+  };
+  const assignTask = async ({ dept, person, prio, due, text }) => {
+    const meta = `[FROM:${currentUser.id}]${due ? ` [DUE:${due}]` : ''}${person ? ` [TO:${person.replace(/[[\]]/g, '')}]` : ''} [${prio}]`;
+    return insertTaskToSupabase(dept, `${meta} ${text}`, 'Pending', todayStr);
   };
 
   const addOrder = async (e) => {
@@ -1688,9 +1849,26 @@ export default function App() {
     </div>
   );
 
+  const workDate = selectedHistoryDate || todayStr;
+  const erpCtx = {
+    currentUser: { ...currentUser, isBoss }, USERS, workDate, todayStr, go: setActiveDeptId,
+    tasks: regularTasks, getRecords, addRecord, updateRecord, deleteRecord, getConfig, setConfig,
+    att: { staff: [...headOfficeRoster, ...afternoonRoster], factory: factoryAttRoster, saved: attendanceSaved },
+    attendanceSheets: tasks.filter(t => t.role === 'attendance_sheet').map(t => {
+      const m = (t.title || '').match(/^\[(\d{4}-\d{2}-\d{2})\] \[ATTENDANCE_DATA\] (.*)$/s);
+      if (!m) return null;
+      try { return { date: m[1], ...JSON.parse(m[2]) }; } catch (e) { return null; }
+    }).filter(Boolean),
+    factoryList, fabricList, addProduction, updateProduction, deleteProduction, addFabric, updateFabric, deleteFabric,
+    insertTask: insertTaskToSupabase, toggleTaskStatus, deleteTask, assignTask, notify,
+  };
+  const persistRoster = (key, list) => setConfig(key, list.map(r => ({ ...r, status: 'Present', inTime: '' })));
+  const canAssign = ASSIGNER_IDS.includes(currentUser.id);
+
   return (
+    <ERPContext.Provider value={erpCtx}>
     <div className="app-shell">
-      <style>{ENTERPRISE_CSS}</style>
+      <style>{ENTERPRISE_CSS + EXTRA_CSS}</style>
 
       {/* SIDEBAR */}
       <aside className="sidebar">
@@ -1740,7 +1918,38 @@ export default function App() {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             {currentUser.id === 'dashboard' && <span className="badge blue" style={{ padding: '6px 14px' }}>👑 Boss Access — সব প্যানেল আনলকড</span>}
-            <button className="btn btn-ghost" onClick={fetchAllData}>
+            {canAssign && <AssignTaskButton label="কাজ দিন" />}
+            <div className="x-bell">
+              <button className="btn btn-ghost" title="নোটিফিকেশন" onClick={() => {
+                setBellOpen(!bellOpen);
+                try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* ignore */ }
+              }}>
+                <Bell size={16} />
+              </button>
+              {unseen.length > 0 && <span className="dot">{unseen.length}</span>}
+              {bellOpen && (
+                <div className="x-drop">
+                  <div className="x-drop-head">
+                    <span>🔔 আমার কাছে পাঠানো কাজ</span>
+                    {unseen.length > 0 && <button className="btn btn-ghost btn-sm" onClick={markAllSeen}>সব পড়া হয়েছে</button>}
+                  </div>
+                  <div style={{ maxHeight: 400, overflowY: 'auto' }}>
+                    {incoming.length === 0 ? <div className="x-empty" style={{ margin: 12 }}>এখনও কেউ কাজ পাঠায়নি</div> : incoming.slice(0, 20).map(t => (
+                      <div key={t.id} className={`x-note ${seenIds.includes(t.id) ? '' : 'new'}`} onClick={() => { setActiveDeptId(currentUser.id); setBellOpen(false); markAllSeen(); }}>
+                        <div style={{ display: 'flex', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
+                          <span className="badge indigo">{USERS.find(u => u.id === t.from)?.name || t.from}</span>
+                          {t.prio && <span className={`badge ${t.prio === 'Urgent' ? 'red' : t.prio === 'High' ? 'amber' : 'green'}`}>{t.prio}</span>}
+                          <span className={`badge ${isDoneStatus(t.status) ? 'green' : 'gray'}`}>{t.status}</span>
+                        </div>
+                        <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-strong)' }}>{t.text}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{t.date} {t.time}{t.due ? ` • ডেডলাইন ${t.due}` : ''}{t.to ? ` • ${t.to}` : ''}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <button className="btn btn-ghost" onClick={() => fetchAllData()}>
               <RefreshCw size={14} className={loading ? 'spin' : ''} /> রিফ্রেশ
             </button>
           </div>
@@ -1761,250 +1970,18 @@ export default function App() {
           ) : (
             <>
               {renderCalendar()}
+              <SafeArea resetKey={activeDeptId}>
 
               {/* 1. BOSS EXECUTIVE DASHBOARD */}
-              {activeDeptId === 'dashboard' && (
-                <div>
-                  <div className="hero">
-                    <div>
-                      <div className="hero-eyebrow">📅 {prettyDate}</div>
-                      <h2>{greet}, Boss! 👑</h2>
-                      <p>Swapon's World ও Stone Rose — হাজিরা, প্রোডাকশন ও ডিপার্টমেন্টের কাজের লাইভ সারসংক্ষেপ এক নজরে।</p>
-                    </div>
-                    <div className="hero-chips">
-                      <div className="hero-chip">নির্বাচিত তারিখ<b>{selectedHistoryDate || 'All'}</b></div>
-                      <div className="hero-chip">ডিপার্টমেন্ট<b>{execDepts.length}</b></div>
-                      <div className="hero-chip">আজকের প্রোডাকশন<b>{filteredFactoryPcs.toLocaleString()} pcs</b></div>
-                    </div>
-                  </div>
-
-                  <div className="grid-kpi">
-                    <RingStat icon={Users} label="স্টাফ হাজিরা" value={`${workPresent} / ${workforce.length}`}
-                      sub={`Late: ${hoLate + afLate} • Absent: ${hoAbsent + afAbsent} • Off/Leave: ${hoOffLeave}`}
-                      pct={attRate} color={healthColor(attRate, workforce.length > 0)} />
-                    <RingStat icon={Factory} label="ফ্যাক্টরি হাজিরা" value={`${facPresentCount} / ${facTotalSeats}`}
-                      sub={`Absent: ${facAbsentCount} জন`}
-                      pct={facRate} color={healthColor(facRate, facTotalSeats > 0)} />
-                    <RingStat icon={ClipboardList} label="কাজের অগ্রগতি" value={`${totalFilteredDone} / ${totalFilteredTasks}`}
-                      sub={`বাকি: ${totalFilteredPending} টি`}
-                      pct={completionPct} color={healthColor(completionPct, totalFilteredTasks > 0)} />
-                    <StatCard tone="amber" icon={Package} label={`প্রোডাকশন (${selectedHistoryDate || 'সব তারিখ'})`}
-                      value={`${filteredFactoryPcs.toLocaleString()} Pcs`}
-                      sub={`মাসিক: ${monthGrandTotal.toLocaleString()} • সর্বমোট: ${totalFactoryPcs.toLocaleString()}`} />
-                  </div>
-
-                  <div className="grid-main">
-                    <Card>
-                      <CardHeader
-                        title="🏭 ক্যাটাগরি অনুযায়ী প্রোডাকশন"
-                        subtitle={`${selectedHistoryDate || 'সব তারিখ'} — কোন ক্যাটাগরিতে কত pcs`}
-                        right={<button className="btn btn-ghost btn-sm" onClick={() => setActiveDeptId('factory')}>বিস্তারিত <ArrowRight size={13} /></button>}
-                      />
-                      {catRowsAll.length === 0 ? (
-                        <div className="soft-box">নির্বাচিত তারিখে কোনো প্রোডাকশন এন্ট্রি নেই।</div>
-                      ) : catRowsAll.slice(0, 9).map((r, i) => (
-                        <div key={r.label + r.brand + i} className="hbar-row">
-                          <div className="hbar-name">{r.label}</div>
-                          <div className="hbar-track"><div className="hbar-fill" style={{ width: `${(r.day / catRowsMax) * 100}%` }} /></div>
-                          <div className="hbar-val">{r.day.toLocaleString()} <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>pcs</span></div>
-                        </div>
-                      ))}
-                    </Card>
-
-                    <Card>
-                      <CardHeader title="৭ দিনের প্রোডাকশন ট্রেন্ড" subtitle="প্রতিদিনের মোট pcs" icon={Activity} />
-                      <div className="bars">
-                        {prodTrend.map(d => (
-                          <div key={d.ds} className="bar-col">
-                            <span className="bar-val">{d.total}</span>
-                            <div className="bar-track">
-                              <div className="bar-solid" style={{ height: `${(d.total / prodTrendMax) * 100}%` }} />
-                            </div>
-                            <span className="bar-label">{d.label}</span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="divider-dash" style={{ justifyContent: 'space-between' }}>
-                        <span style={{ fontSize: 12.5, color: 'var(--muted)', fontWeight: 600 }}>এই মাসের মোট ({fm})</span>
-                        <span style={{ fontSize: 16, fontWeight: 800, fontFamily: 'var(--font-num)' }}>{monthGrandTotal.toLocaleString()} pcs</span>
-                      </div>
-                    </Card>
-                  </div>
-
-                  <div className="grid-2">
-                    <Card>
-                      <CardHeader
-                        title="📋 Head Office, Shop & Afternoon Attendance"
-                        subtitle={`${selectedHistoryDate || todayStr} • উপস্থিত: ${hoPresent + hoLate + afPresent + afLate} জন`}
-                        right={<button className="btn btn-ghost btn-sm" onClick={() => setActiveDeptId('admin')}>বিস্তারিত <ArrowRight size={13} /></button>}
-                      />
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 14 }}>
-                        <div style={{ background: 'var(--green-soft)', padding: '10px 12px', borderRadius: 12 }}>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--green)' }}>Present</div>
-                          <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--green)', fontFamily: 'var(--font-num)' }}>{hoPresent + afPresent}</div>
-                        </div>
-                        <div style={{ background: 'var(--amber-soft)', padding: '10px 12px', borderRadius: 12 }}>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--amber)' }}>Late</div>
-                          <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--amber)', fontFamily: 'var(--font-num)' }}>{hoLate + afLate}</div>
-                        </div>
-                        <div style={{ background: 'var(--red-soft)', padding: '10px 12px', borderRadius: 12 }}>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--red)' }}>Absent</div>
-                          <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--red)', fontFamily: 'var(--font-num)' }}>{hoAbsent + afAbsent}</div>
-                        </div>
-                        <div style={{ background: '#EEF2F7', padding: '10px 12px', borderRadius: 12 }}>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Off / Leave</div>
-                          <div style={{ fontSize: 22, fontWeight: 800, color: '#0F172A', fontFamily: 'var(--font-num)' }}>{hoOffLeave}</div>
-                        </div>
-                      </div>
-                      <div className="table-wrap" style={{ maxHeight: 240, overflowY: 'auto' }}>
-                        <table className="erp-table">
-                          <thead><tr><th>Department</th><th>Name</th><th>Shift</th><th>Status</th></tr></thead>
-                          <tbody>
-                            {[...headOfficeRoster, ...afternoonRoster].filter(r => r.status !== 'Present').map((r, i) => (
-                              <tr key={i}>
-                                <td style={{ fontWeight: 600 }}>{r.dept}</td>
-                                <td style={{ fontWeight: 700, color: 'var(--text-strong)' }}>{r.name}</td>
-                                <td style={{ color: 'var(--muted)' }}>{r.shift}</td>
-                                <td><span className={`badge ${r.status === 'Absent' ? 'red' : r.status === 'Late' ? 'amber' : 'gray'}`}>{r.status}</span></td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </Card>
-
-                    <Card>
-                      <CardHeader
-                        title="🏭 Factory Attendance Summary"
-                        subtitle={`${selectedHistoryDate || todayStr} • Total: ${facTotalSeats} | Present: ${facPresentCount} | Absent: ${facAbsentCount}`}
-                        right={<button className="btn btn-ghost btn-sm" onClick={() => setActiveDeptId('admin')}>বিস্তারিত <ArrowRight size={13} /></button>}
-                      />
-                      <div className="table-wrap" style={{ maxHeight: 330, overflowY: 'auto' }}>
-                        <table className="erp-table">
-                          <thead><tr><th>Department</th><th>Post</th><th className="num">Total</th><th className="num">Present</th><th className="num">Absent</th></tr></thead>
-                          <tbody>
-                            {['Sewing', 'Printing', 'Cutting', 'Button, QC & Finishing', 'Iron & Packaging'].map(sec => {
-                              const items = factoryAttRoster.filter(f => f.dept === sec);
-                              const sTot = items.reduce((a, x) => a + num(x.total), 0);
-                              const sPres = items.reduce((a, x) => a + num(x.present), 0);
-                              const sAbs = Math.max(0, sTot - sPres);
-                              return (
-                                <tr key={sec}>
-                                  <td style={{ fontWeight: 700, color: 'var(--text-strong)' }}>{sec}</td>
-                                  <td style={{ color: 'var(--muted)', fontSize: 12 }}>{items.length} Posts</td>
-                                  <td className="num" style={{ fontWeight: 700 }}>{sTot}</td>
-                                  <td className="num" style={{ color: 'var(--green)', fontWeight: 800 }}>{sPres}</td>
-                                  <td className="num" style={{ color: sAbs > 0 ? 'var(--red)' : 'var(--muted)', fontWeight: 800 }}>{sAbs}</td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                          <tfoot>
-                            <tr>
-                              <td colSpan={2}>Total Factory</td>
-                              <td className="num">{facTotalSeats}</td>
-                              <td className="num" style={{ color: 'var(--green)' }}>{facPresentCount}</td>
-                              <td className="num" style={{ color: 'var(--red)' }}>{facAbsentCount}</td>
-                            </tr>
-                          </tfoot>
-                        </table>
-                      </div>
-                    </Card>
-                  </div>
-
-                  <Card>
-                    <CardHeader title="Department Overview" subtitle="কার্ডে ক্লিক করলে ডিপার্টমেন্ট পেজ খুলবে" icon={BarChart3} />
-                    <div className="dept-grid">
-                      {execDepts.map(dept => {
-                        const dT = dateFilteredAllTasks.filter(t => t.role === dept.id);
-                        const dD = dT.filter(t => isDoneStatus(t.status)).length;
-                        const pct = dT.length === 0 ? 0 : Math.round((dD / dT.length) * 100);
-                        const col = healthColor(pct, dT.length > 0);
-                        const DIcon = dept.icon;
-                        return (
-                          <button key={dept.id} className="dept-card" onClick={() => setActiveDeptId(dept.id)}>
-                            <Ring value={pct} size={54} stroke={6} color={col} textSize={12} />
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div className="dept-name" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <DIcon size={13} color="#64748B" style={{ flexShrink: 0 }} /> {dept.name}
-                              </div>
-                              <div className="dept-meta">{dT.length === 0 ? 'আজ কোনো কাজ নেই' : `${dD} সম্পন্ন • ${dT.length - dD} বাকি`}</div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </Card>
-
-                  <div style={{ height: 20 }} />
-
-                  <div className="grid-2">
-                    <Card>
-                      <CardHeader title="⚡ সাম্প্রতিক কার্যক্রম" subtitle="নির্বাচিত তারিখের সর্বশেষ ৭টি কাজ" icon={Activity} />
-                      {execTasks.length === 0 ? (
-                        <div className="soft-box">নির্বাচিত তারিখে কোনো কাজের রেকর্ড নেই।</div>
-                      ) : execTasks.slice(0, 7).map(t => {
-                        const dInfo = USERS.find(u => u.id === t.role);
-                        const done = isDoneStatus(t.status);
-                        return (
-                          <div key={t.id} className="feed-item">
-                            <span className="feed-dot" style={{ background: done ? '#15803D' : '#D97706' }} />
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div className="feed-title">{formatCleanTitle(t.title)}</div>
-                              <div className="feed-meta">{dInfo?.name || t.role} • {t.time}</div>
-                            </div>
-                            <span className={`badge ${done ? 'green' : t.status === 'Delayed' ? 'red' : 'amber'}`}>{t.status}</span>
-                          </div>
-                        );
-                      })}
-                    </Card>
-
-                    <Card>
-                      <CardHeader title="👑 ডিপার্টমেন্টকে সরাসরি কাজ অ্যাসাইন" subtitle="নির্দেশনা সঙ্গে সঙ্গে ওই ডিপার্টমেন্টের টেবিলে চলে যাবে" />
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          if (!newTaskTitle.trim()) return;
-                          const ok = await insertTaskToSupabase(assignToRole, `[${priority}] ${newTaskTitle.trim()}`, 'Pending');
-                          if (ok) { setNewTaskTitle(''); notify('কাজ পাঠানো হয়েছে ✓', 'ok'); }
-                        }}
-                        style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-                      >
-                        <Field label="ডিপার্টমেন্ট">
-                          <select value={assignToRole} onChange={(e) => setAssignToRole(e.target.value)} className="input">
-                            {execDepts.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
-                          </select>
-                        </Field>
-                        <Field label="প্রায়োরিটি">
-                          <select value={priority} onChange={(e) => setPriority(e.target.value)} className="input">
-                            <option value="Normal">🟢 Normal</option>
-                            <option value="High">🟠 High</option>
-                            <option value="Urgent">🔴 Urgent</option>
-                          </select>
-                        </Field>
-                        <Field label="কাজের নির্দেশনা">
-                          <input type="text" className="input" placeholder="কাজের নির্দেশনা লিখুন..." value={newTaskTitle} onChange={(e) => setNewTaskTitle(e.target.value)} />
-                        </Field>
-                        <button type="submit" className="btn btn-primary"><Plus size={15} /> কাজ পাঠান</button>
-                      </form>
-                    </Card>
-                  </div>
-
-                  <Card>
-                    <CardHeader
-                      title={`সকল ডিপার্টমেন্টের কাজের মাস্টার টেবিল (${selectedHistoryDate || 'All Dates'})`}
-                      subtitle={`মোট ${applyFilters(execTasks, true).length} টি রেকর্ড`}
-                      right={renderToolbar(true)}
-                    />
-                    {renderTaskTable(applyFilters(execTasks, true), { showDept: true, canDelete: true })}
-                  </Card>
-                </div>
-              )}
+              {activeDeptId === 'dashboard' && <Executive />}
 
               {/* 2. ADMIN DEPARTMENT */}
               {activeDeptId === 'admin' && (
                 <div>
-                  <PageHeader icon={ShieldCheck} title="Admin Department — Daily Attendance & Operations" subtitle="Head Office, Warehouse, Shop, Afternoon Shift ও Factory Attendance রিপোর্ট" />
+                  <PageHeader icon={ShieldCheck} title="Admin Department — Daily Attendance & Operations" subtitle="হাজিরা, ছুটি, রিকুইজিশন, অ্যাসেট, নোটিশ ও স্টাফ ডিরেক্টরি — সব অ্যাডমিন কাজ এক জায়গায়" />
+                  <NoticeBoard />
+                  <AssignedInbox role="admin" />
+                  {!attendanceSaved && <div className="x-banner">⚠ {selectedHistoryDate || todayStr} তারিখের হাজিরা এখনও সেভ করা হয়নি — মার্ক করে "হাজিরা রিপোর্ট সেভ করুন" চাপুন, তাহলে বস ড্যাশবোর্ডে দেখতে পাবেন।</div>}
 
                   <div className="grid-kpi">
                     <StatCard tone="green" icon={CheckCircle2} label="Head Office & Shop Present" value={`${hoPresent} জন`} sub={`Late: ${hoLate} • Absent: ${hoAbsent} • Off/Leave: ${hoOffLeave}`} subHighlight />
@@ -2041,7 +2018,7 @@ export default function App() {
                           <table className="erp-table">
                             <thead>
                               <tr>
-                                <th style={{ width: 55 }}>SL</th><th>Department</th><th>Employee Name</th><th>Shift Time</th><th>Status</th>
+                                <th style={{ width: 55 }}>SL</th><th>Department</th><th>Employee Name</th><th>Shift Time</th><th>আসার সময়</th><th>Status</th>
                                 <th className="ta-right">হাজিরা মার্ক করুন (✓ / ✗)</th>
                               </tr>
                             </thead>
@@ -2052,6 +2029,18 @@ export default function App() {
                                   <td><span className="badge blue">{emp.dept}</span></td>
                                   <td style={{ fontWeight: 700, color: 'var(--text-strong)' }}>{emp.name}</td>
                                   <td style={{ color: 'var(--muted)', fontWeight: 600 }}>{emp.shift}</td>
+                                  <td>
+                                    <input type="time" className="input" style={{ width: 112, padding: '5px 8px', fontSize: 12.5 }} value={emp.inTime || ''}
+                                      onChange={(e) => {
+                                        const v = e.target.value;
+                                        setHeadOfficeRoster(prev => prev.map((r, i) => {
+                                          if (i !== idx) return r;
+                                          const sh = /^d{1,2}:d{2}$/.test(r.shift || '') ? r.shift.padStart(5, '0') : null;
+                                          const st = sh && v && (r.status === 'Present' || r.status === 'Late') ? (v > sh ? 'Late' : 'Present') : r.status;
+                                          return { ...r, inTime: v, status: st };
+                                        }));
+                                      }} />
+                                  </td>
                                   <td>
                                     <span className={`badge ${emp.status === 'Present' ? 'green' : emp.status === 'Absent' ? 'red' : emp.status === 'Late' ? 'amber' : 'gray'}`}>
                                       {emp.status}
@@ -2070,6 +2059,12 @@ export default function App() {
                                         <option value="Present">Present</option><option value="Absent">Absent</option>
                                         <option value="Late">Late</option><option value="Day Off">Day Off</option><option value="Leave">Leave</option>
                                       </select>
+                                      <button type="button" className="btn-icon-del" title="তালিকা থেকে বাদ দিন" onClick={() => {
+                                        if (!window.confirm(`${emp.name} কে স্টাফ তালিকা থেকে বাদ দিবেন?`)) return;
+                                        const next = headOfficeRoster.filter((_, i) => i !== idx);
+                                        setHeadOfficeRoster(next);
+                                        persistRoster('roster_ho', next);
+                                      }}><Trash2 size={13} /></button>
                                     </div>
                                   </td>
                                 </tr>
@@ -2093,7 +2088,9 @@ export default function App() {
                           <input type="text" className="input" style={{ width: 110 }} placeholder="Shift (10:00)" value={newEmpShift} onChange={e => setNewEmpShift(e.target.value)} />
                           <button type="button" className="btn btn-dark btn-sm" onClick={() => {
                             if (!newEmpName.trim()) return;
-                            setHeadOfficeRoster(prev => [...prev, { sl: prev.length + 1, dept: newEmpDept, name: newEmpName.trim(), shift: newEmpShift, status: 'Present' }]);
+                            const next = [...headOfficeRoster, { sl: headOfficeRoster.length + 1, dept: newEmpDept, name: newEmpName.trim(), shift: newEmpShift, status: 'Present' }];
+                            setHeadOfficeRoster(next);
+                            persistRoster('roster_ho', next);
                             setNewEmpName('');
                           }}>+ স্টাফ যোগ করুন</button>
                         </div>
@@ -2175,22 +2172,7 @@ export default function App() {
                     )}
                   </Card>
 
-                  <Card>
-                    <CardHeader title="Admin Department — দৈনিক নোট ও কার্যক্রম" />
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        if (!newTaskTitle.trim()) return;
-                        const ok = await insertTaskToSupabase('admin', newTaskTitle.trim(), 'Pending');
-                        if (ok) setNewTaskTitle('');
-                      }}
-                      className="form-row" style={{ marginBottom: 16 }}
-                    >
-                      <input type="text" className="input grow" placeholder="অ্যাডমিন ডিপার্টমেন্টের কোনো নোট বা কাজ লিখুন..." value={newTaskTitle} onChange={e => setNewTaskTitle(e.target.value)} />
-                      <button type="submit" className="btn btn-primary"><Plus size={15} /> যুক্ত করুন</button>
-                    </form>
-                    {renderTaskTable(applyFilters(deptTasks), { canDelete: true })}
-                  </Card>
+                  <AdminExtras />
                 </div>
               )}
 
@@ -2212,6 +2194,8 @@ export default function App() {
                       </div>
                     }
                   />
+
+                  <AssignedInbox role="creative_it" />
 
                   <div className="tab-row">
                     {[
@@ -2525,251 +2509,10 @@ export default function App() {
               )}
 
               {/* 4. FACTORY */}
-              {activeDeptId === 'factory' && (
-                <div>
-                  <PageHeader icon={activeDeptObj.icon} title={activeDeptObj.name} subtitle={activeDeptObj.title} />
-
-                  <div className="grid-kpi">
-                    <StatCard tone="blue" icon={Factory}
-                      label={`১. ${selectedHistoryDate ? `${selectedHistoryDate} দিনের` : 'সব তারিখের'} প্রোডাকশন`}
-                      value={`${filteredFactoryPcs.toLocaleString()} Pcs`}
-                      sub={`Swapon's World: ${swaponPcs.toLocaleString()} • Stone Rose: ${stonePcs.toLocaleString()}`} />
-                    <StatCard tone="indigo" icon={BarChart3}
-                      label={`২. মাসিক প্রোডাকশন (${fm})`}
-                      value={`${monthGrandTotal.toLocaleString()} Pcs`}
-                      sub={`গড়: ${monthAvgPerDay.toLocaleString()} pcs/দিন • ${monthActiveDays} দিন প্রোডাকশন`} />
-                    <StatCard tone="green" icon={Package}
-                      label="৩. সর্বমোট প্রোডাকশন (All Time)"
-                      value={`${totalFactoryPcs.toLocaleString()} Pcs`}
-                      sub={`${factoryList.length} টি এন্ট্রি`} />
-                  </div>
-
-                  <Card>
-                    <CardHeader title={`📦 ক্যাটাগরি অনুযায়ী প্রোডাকশন — ${selectedHistoryDate || 'সব তারিখ'}`} subtitle="কোন ক্যাটাগরিতে কত pcs হয়েছে" />
-                    <div className="section-title"><span className="badge blue">Swapon's World</span> {sumRows(swaponRows, 'day').toLocaleString()} pcs</div>
-                    {renderCatTiles(swaponRows)}
-                    <div className="section-title" style={{ marginTop: 22 }}><span className="badge amber">Stone Rose</span> {sumRows(stoneRows, 'day').toLocaleString()} pcs</div>
-                    {renderCatTiles(stoneRows)}
-                  </Card>
-
-                  <Card>
-                    <CardHeader
-                      title="🗓️ মাসিক প্রোডাকশন হিসাব"
-                      subtitle="মাস সিলেক্ট করুন — ক্যাটাগরি অনুযায়ী মোট pcs ও প্রতিদিনের গ্রাফ"
-                      right={
-                        <div className="toolbar">
-                          <input type="month" className="input" style={{ width: 170 }} value={factoryMonth} onChange={(e) => setFactoryMonth(e.target.value)} />
-                          <button type="button" className="btn btn-dark btn-sm" onClick={downloadMonthCsv}>⬇ মাসিক CSV</button>
-                        </div>
-                      }
-                    />
-
-                    <div className="section-title">📊 {fm} — প্রতিদিনের প্রোডাকশন</div>
-                    <div className="bars" style={{ gap: 4, height: 150 }}>
-                      {monthDaily.map(d => (
-                        <div key={d.ds} className="bar-col" title={`${d.ds}: ${d.pcs} pcs`}>
-                          <div className="bar-track" style={{ maxWidth: 'none' }}>
-                            <div className="bar-solid" style={{ height: `${(d.pcs / monthDailyMax) * 100}%`, opacity: d.pcs ? 1 : 0.25 }} />
-                          </div>
-                          <span className="bar-label" style={{ fontSize: 9.5 }}>{d.day}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <h4 style={{ fontSize: 14, fontWeight: 800, margin: '24px 0 10px' }}>Swapon's World — ক্যাটাগরি অনুযায়ী</h4>
-                    {renderBrandSummary("Swapon's World", swaponRows, 'blue')}
-
-                    <h4 style={{ fontSize: 14, fontWeight: 800, margin: '22px 0 10px' }}>Stone Rose — ক্যাটাগরি অনুযায়ী</h4>
-                    {renderBrandSummary('Stone Rose', stoneRows, 'amber')}
-                  </Card>
-
-                  <Card>
-                    <CardHeader title="🏭 প্রোডাকশন এন্ট্রি করুন" subtitle="ব্র্যান্ড ও ক্যাটাগরি সিলেক্ট করে পরিমাণ লিখুন" />
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        if (!factoryQty || Number(factoryQty) <= 0) return;
-                        const entryDate = selectedHistoryDate || todayStr;
-                        const { data, error } = await supabase.from('factory_production')
-                          .insert([{ brand_type: factoryBrand, category_name: factoryCat, quantity: Number(factoryQty), production_date: entryDate }])
-                          .select();
-                        if (!error && data) { setFactoryList(prev => [data[0], ...prev]); setFactoryQty(''); notify('প্রোডাকশন সেভ হয়েছে ✓', 'ok'); }
-                        else notify('প্রোডাকশন সেভ হয়নি!');
-                      }}
-                      className="form-row"
-                    >
-                      <select className="input" style={{ width: 230, fontWeight: 600 }} value={factoryBrand}
-                        onChange={(e) => {
-                          setFactoryBrand(e.target.value);
-                          setFactoryCat(e.target.value === "Swapon's World" ? customOptions.swaponCats[0] : customOptions.stoneRoseCats[0]);
-                        }}>
-                        <option value="Swapon's World">Swapon's World ({customOptions.swaponCats.length} Categories)</option>
-                        <option value="Stone Rose">Stone Rose ({customOptions.stoneRoseCats.length} Categories)</option>
-                      </select>
-                      <select className="input" style={{ minWidth: 220, flex: '1 1 220px' }} value={factoryCat} onChange={(e) => setFactoryCat(e.target.value)}>
-                        {(factoryBrand === "Swapon's World" ? customOptions.swaponCats : customOptions.stoneRoseCats).map(c => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                      <input type="number" className="input" style={{ width: 180 }} placeholder="পরিমাণ (Pcs) যেমন: 500" value={factoryQty} onChange={(e) => setFactoryQty(e.target.value)} />
-                      <button type="submit" className="btn btn-primary"><Plus size={15} /> প্রোডাকশন যোগ করুন</button>
-                    </form>
-
-                    <div className="divider-dash">
-                      <input type="text" className="input" style={{ width: 280 }} placeholder="নতুন ক্যাটাগরি নাম লিখুন..." value={newOptionText} onChange={(e) => setNewOptionText(e.target.value)} />
-                      <button type="button" className="btn btn-dark btn-sm"
-                        onClick={() => handleAddCustomOption(factoryBrand === "Swapon's World" ? 'swaponCats' : 'stoneRoseCats')}>
-                        + ক্যাটাগরি লিস্টে যোগ করুন
-                      </button>
-                    </div>
-                  </Card>
-
-                  <Card>
-                    <CardHeader title={`প্রোডাকশন এন্ট্রির তালিকা (${selectedHistoryDate || 'All Dates'})`} subtitle={`${filteredFactoryList.length} টি এন্ট্রি`} />
-                    <div className="table-wrap">
-                      <table className="erp-table">
-                        <thead>
-                          <tr><th>তারিখ</th><th>ব্র্যান্ড</th><th>ক্যাটাগরি</th><th className="num">পরিমাণ (Pcs)</th><th className="ta-right">অ্যাকশন</th></tr>
-                        </thead>
-                        <tbody>
-                          {filteredFactoryList.length === 0 ? (
-                            <tr><td colSpan={5} className="empty">এই তারিখে কোনো প্রোডাকশন এন্ট্রি নেই।</td></tr>
-                          ) : filteredFactoryList.map(item => (
-                            <tr key={item.id}>
-                              <td style={{ color: 'var(--muted)', fontWeight: 600 }}>{item.production_date}</td>
-                              <td><span className={`badge ${item.brand_type === 'Stone Rose' ? 'amber' : 'blue'}`}>{item.brand_type}</span></td>
-                              <td style={{ fontWeight: 600, color: 'var(--text-strong)' }}>{item.category_name}</td>
-                              <td className="num" style={{ fontWeight: 800, color: 'var(--primary)' }}>{num(item.quantity).toLocaleString()} Pcs</td>
-                              <td className="ta-right">
-                                <button className="btn-icon-del" title="ডিলিট করুন" onClick={() => deleteProduction(item.id)}><Trash2 size={14} /></button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                        {filteredFactoryList.length > 0 && (
-                          <tfoot><tr><td colSpan={3}>মোট</td><td className="num">{filteredFactoryPcs.toLocaleString()} Pcs</td><td /></tr></tfoot>
-                        )}
-                      </table>
-                    </div>
-                  </Card>
-                </div>
-              )}
+              {activeDeptId === 'factory' && <FactoryManager />}
 
               {/* 5. FABRIC STOCK */}
-              {activeDeptId === 'fabric_stock' && (
-                <div>
-                  <PageHeader icon={activeDeptObj.icon} title={activeDeptObj.name} subtitle={activeDeptObj.title} />
-
-                  <div className="grid-kpi">
-                    <StatCard tone="blue" icon={Layers} label="নির্বাচিত তারিখের লট" value={`${filteredFabricList.length} টি`} sub={`মোট পরিমাণ: ${fabricTotalQty.toLocaleString()}`} />
-                    <StatCard tone="green" icon={Calculator} label="মোট ক্রয়মূল্য" value={money(fabricTotalValue)} />
-                    <StatCard tone="indigo" icon={Package} label="ব্যবহৃত কাপড়" value={fabricTotalUsed.toLocaleString()} sub={`অবশিষ্ট: ${(fabricTotalQty - fabricTotalUsed).toLocaleString()}`} />
-                    <StatCard tone="red" icon={AlertTriangle} label="মোট ঘাটতি" value={fabricTotalShort.toLocaleString()} />
-                  </div>
-
-                  <Card>
-                    <CardHeader title="🧵 নতুন কাপড়ের স্টক এন্ট্রি ফর্ম" subtitle="* চিহ্নিত ঘরগুলো আবশ্যক" />
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        if (!fabricForm.fabric_name) return;
-                        const payload = {
-                          product_category: fabricForm.product_category,
-                          fabric_name: fabricForm.fabric_name,
-                          fabric_color: fabricForm.fabric_color,
-                          fabric_design: fabricForm.fabric_design,
-                          total_quantity: num(fabricForm.total_quantity),
-                          unit_price: num(fabricForm.unit_price),
-                          used_quantity: num(fabricForm.used_quantity),
-                          shortage_quantity: num(fabricForm.shortage_quantity)
-                        };
-                        const { data, error } = await supabase.from('fabric_stock').insert([payload]).select();
-                        if (!error && data) {
-                          setFabricList(prev => [data[0], ...prev]);
-                          setFabricForm({ ...fabricForm, fabric_name: '', fabric_color: '', fabric_design: '', total_quantity: '', unit_price: '', used_quantity: '', shortage_quantity: '0' });
-                          notify('স্টক সেভ হয়েছে ✓', 'ok');
-                        } else notify('স্টক সেভ হয়নি!');
-                      }}
-                      className="form-grid"
-                    >
-                      <Field label="১. পণ্যের ক্যাটাগরি"><input type="text" className="input" value={fabricForm.product_category} onChange={e => setFabricForm({ ...fabricForm, product_category: e.target.value })} /></Field>
-                      <Field label="২. কাপড়ের নাম *"><input type="text" required className="input" placeholder="যেমন: কটন / সিল্ক" value={fabricForm.fabric_name} onChange={e => setFabricForm({ ...fabricForm, fabric_name: e.target.value })} /></Field>
-                      <Field label="৩. কাপড়ের কালার"><input type="text" className="input" placeholder="যেমন: মেরুন / নেভি ব্লু" value={fabricForm.fabric_color} onChange={e => setFabricForm({ ...fabricForm, fabric_color: e.target.value })} /></Field>
-                      <Field label="৪. কাপড়ের ডিজাইন"><input type="text" className="input" placeholder="যেমন: প্রিন্ট / সলিড" value={fabricForm.fabric_design} onChange={e => setFabricForm({ ...fabricForm, fabric_design: e.target.value })} /></Field>
-                      <Field label="৫. কাপড়ের পরিমাণ (মিটার/গজ) *"><input type="number" required className="input" value={fabricForm.total_quantity} onChange={e => setFabricForm({ ...fabricForm, total_quantity: e.target.value })} /></Field>
-                      <Field label="৬. প্রতি মিটারের ক্রয়মূল্য (৳) *"><input type="number" required className="input" value={fabricForm.unit_price} onChange={e => setFabricForm({ ...fabricForm, unit_price: e.target.value })} /></Field>
-                      <Field label="৮. ব্যবহৃত কাপড়ের পরিমাণ"><input type="number" className="input" value={fabricForm.used_quantity} onChange={e => setFabricForm({ ...fabricForm, used_quantity: e.target.value })} /></Field>
-                      <Field label="১০. কাপড়ের ঘাটতি"><input type="number" className="input" value={fabricForm.shortage_quantity} onChange={e => setFabricForm({ ...fabricForm, shortage_quantity: e.target.value })} /></Field>
-                      <button type="submit" className="btn btn-primary"><Plus size={15} /> স্টক সেভ করুন</button>
-                    </form>
-                  </Card>
-
-                  <Card>
-                    <CardHeader title={`কাপড়ের স্টক ও হিসাব তালিকা (${selectedHistoryDate || 'All Dates'})`} subtitle={`${filteredFabricList.length} টি লট`} />
-                    {selectedInView.length > 0 && (
-                      <div className="sel-bar">
-                        <span>✓ {selectedInView.length} টি এন্ট্রি নির্বাচিত</span>
-                        <span style={{ display: 'inline-flex', gap: 8 }}>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedFabricIds([])}>সিলেকশন বাতিল</button>
-                          <button type="button" className="btn btn-danger btn-sm" onClick={() => deleteFabricByIds(selectedInView)}>
-                            <Trash2 size={13} /> নির্বাচিত ডিলিট করুন
-                          </button>
-                        </span>
-                      </div>
-                    )}
-                    <div className="table-wrap">
-                      <table className="erp-table">
-                        <thead>
-                          <tr>
-                            <th style={{ width: 44 }}>
-                              <input type="checkbox" className="chk" checked={allFabricSelected}
-                                onChange={() => setSelectedFabricIds(allFabricSelected ? [] : filteredFabricList.map(f => f.id))} />
-                            </th>
-                            <th>তারিখ</th><th>ক্যাটাগরি</th><th>কাপড়ের নাম</th><th>কালার / ডিজাইন</th>
-                            <th className="num">মোট পরিমাণ</th><th className="num">দর (৳)</th><th className="num">৭. মোট মূল্য</th>
-                            <th className="num">ব্যবহৃত</th><th className="num">৯. অবশিষ্ট</th><th className="num">ঘাটতি</th>
-                            <th className="ta-right">অ্যাকশন</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filteredFabricList.length === 0 ? (
-                            <tr><td colSpan={12} className="empty">এই তারিখে কোনো কাপড়ের স্টক এন্ট্রি নেই।</td></tr>
-                          ) : filteredFabricList.map(f => (
-                            <tr key={f.id} className={selectedFabricIds.includes(f.id) ? 'rowsel' : ''}>
-                              <td><input type="checkbox" className="chk" checked={selectedFabricIds.includes(f.id)} onChange={() => toggleFabricSelect(f.id)} /></td>
-                              <td style={{ color: 'var(--muted)', fontSize: 12.5, fontWeight: 600 }}>{dateOfISO(f.created_at)}</td>
-                              <td>{f.product_category}</td>
-                              <td style={{ fontWeight: 700, color: 'var(--text-strong)' }}>{f.fabric_name}</td>
-                              <td>{f.fabric_color} {f.fabric_design ? `(${f.fabric_design})` : ''}</td>
-                              <td className="num">{f.total_quantity}</td>
-                              <td className="num">{money(f.unit_price)}</td>
-                              <td className="num" style={{ fontWeight: 700, color: 'var(--green)' }}>{money(f.total_price ?? num(f.total_quantity) * num(f.unit_price))}</td>
-                              <td className="num">{f.used_quantity}</td>
-                              <td className="num" style={{ fontWeight: 700, color: 'var(--primary)' }}>{f.remaining_quantity ?? (num(f.total_quantity) - num(f.used_quantity))}</td>
-                              <td className="num" style={{ color: num(f.shortage_quantity) > 0 ? 'var(--red)' : 'var(--muted)', fontWeight: 600 }}>{f.shortage_quantity}</td>
-                              <td className="ta-right">
-                                <button className="btn-icon-del" onClick={() => deleteFabricByIds([f.id])}><Trash2 size={14} /></button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                        {filteredFabricList.length > 0 && (
-                          <tfoot>
-                            <tr>
-                              <td colSpan={5}>মোট</td>
-                              <td className="num">{fabricTotalQty.toLocaleString()}</td>
-                              <td />
-                              <td className="num">{money(fabricTotalValue)}</td>
-                              <td className="num">{fabricTotalUsed.toLocaleString()}</td>
-                              <td className="num">{(fabricTotalQty - fabricTotalUsed).toLocaleString()}</td>
-                              <td className="num">{fabricTotalShort.toLocaleString()}</td>
-                              <td />
-                            </tr>
-                          </tfoot>
-                        )}
-                      </table>
-                    </div>
-                  </Card>
-                </div>
-              )}
+              {activeDeptId === 'fabric_stock' && <FabricStock />}
 
               {/* ORDER MANAGEMENT */}
               {activeDeptId === 'orders' && (
@@ -2885,131 +2628,16 @@ export default function App() {
                 </div>
               )}
 
-              {/* 6. DIGITAL MARKETING */}
-              {activeDeptId === 'marketing' && (
-                <div>
-                  <PageHeader icon={activeDeptObj.icon} title={activeDeptObj.name} subtitle={activeDeptObj.title} />
-                  <div className="grid-kpi">
-                    <StatCard tone="blue" icon={Activity} label={selectedHistoryDate ? `${selectedHistoryDate} তারিখের কাজ` : 'মোট নির্ধারিত কাজ'} value={`${deptTasks.length} টি`} />
-                    <StatCard tone="green" icon={CheckCircle2} label="সম্পন্ন (Done)" value={`${deptDoneCount} টি`} />
-                    <StatCard tone="amber" icon={Clock} label="বাকি (Pending)" value={`${deptPendingCount} টি`} />
-                  </div>
-
-                  <Card>
-                    <CardHeader title="📣 Digital Marketing Task & Campaign Entry" subtitle="১৮টি দায়িত্ব থেকে সিলেক্ট করে ক্যাম্পেইন যুক্ত করুন" />
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const summary = `[${dmForm.priority}] ${dmForm.taskName} | Assigned: ${dmForm.assignedPerson || 'Team'} | Target: ${dmForm.target || '-'} | Deadline: ${dmForm.deadline} | Result: ${dmForm.performanceResult || '-'}`;
-                        const ok = await insertTaskToSupabase('marketing', summary, dmForm.progressStatus);
-                        if (ok) setDmForm({ ...dmForm, assignedPerson: '', target: '', performanceResult: '' });
-                      }}
-                      className="form-grid"
-                    >
-                      <Field label="Task Name (18 Responsibilities)">
-                        <select className="input" value={dmForm.taskName} onChange={e => setDmForm({ ...dmForm, taskName: e.target.value })}>
-                          {customOptions.dmAreas.map(a => <option key={a} value={a}>{a}</option>)}
-                        </select>
-                      </Field>
-                      <Field label="Assigned Person">
-                        <input type="text" className="input" placeholder="দায়িত্বপ্রাপ্ত ব্যক্তির নাম" value={dmForm.assignedPerson} onChange={e => setDmForm({ ...dmForm, assignedPerson: e.target.value })} />
-                      </Field>
-                      <Field label="Target">
-                        <input type="text" className="input" placeholder="যেমন: ৫০০ লিড / ৫০ সেল" value={dmForm.target} onChange={e => setDmForm({ ...dmForm, target: e.target.value })} />
-                      </Field>
-                      <Field label="Deadline">
-                        <input type="date" className="input" value={dmForm.deadline} onChange={e => setDmForm({ ...dmForm, deadline: e.target.value })} />
-                      </Field>
-                      <Field label="Priority">
-                        <select className="input" value={dmForm.priority} onChange={e => setDmForm({ ...dmForm, priority: e.target.value })}>
-                          <option value="Normal">Normal</option><option value="High">High</option><option value="Urgent">Urgent</option>
-                        </select>
-                      </Field>
-                      <Field label="Progress Status">
-                        <select className="input" value={dmForm.progressStatus} onChange={e => setDmForm({ ...dmForm, progressStatus: e.target.value })}>
-                          {customOptions.statuses.map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
-                      </Field>
-                      <Field label="Performance Result">
-                        <input type="text" className="input" placeholder="ফলাফল লিখুন" value={dmForm.performanceResult} onChange={e => setDmForm({ ...dmForm, performanceResult: e.target.value })} />
-                      </Field>
-                      <button type="submit" className="btn btn-primary"><Plus size={15} /> ক্যাম্পেইন যুক্ত করুন</button>
-                    </form>
-                  </Card>
-                </div>
-              )}
-
-              {/* 7. GM, OPERATION, ACCOUNTS, CALL CENTER, RECEPTION */}
-              {['manager', 'head_sales', 'senior_accounts', 'cc_coordinator', 'cc_leader_morning', 'cc_leader_evening', 'reception'].includes(activeDeptId) && (() => {
-                const areaMap = {
-                  manager: { list: customOptions.gmAreas, key: 'gmAreas' },
-                  head_sales: { list: customOptions.salesAreas, key: 'salesAreas' },
-                  senior_accounts: { list: customOptions.accountsAreas, key: 'accountsAreas' },
-                  cc_coordinator: { list: customOptions.ccAreas, key: 'ccAreas' },
-                  cc_leader_morning: { list: customOptions.ccLeaderAreas, key: 'ccLeaderAreas' },
-                  cc_leader_evening: { list: customOptions.ccLeaderAreas, key: 'ccLeaderAreas' },
-                  reception: { list: customOptions.receptionAreas, key: 'receptionAreas' }
-                }[activeDeptId];
-                const isAccounts = activeDeptId === 'senior_accounts';
-
-                return (
-                  <div>
-                    <PageHeader icon={activeDeptObj.icon} title={activeDeptObj.name} subtitle={activeDeptObj.title} />
-                    <div className="grid-kpi">
-                      <StatCard tone="blue" icon={Activity} label={selectedHistoryDate ? `${selectedHistoryDate} তারিখের কাজ` : 'মোট নির্ধারিত কাজ'} value={`${deptTasks.length} টি`} />
-                      <StatCard tone="green" icon={CheckCircle2} label="সম্পন্ন হয়েছে (Done)" value={`${deptDoneCount} টি`} />
-                      <StatCard tone="amber" icon={Clock} label="বাকি আছে (Pending)" value={`${deptPendingCount} টি`} />
-                    </div>
-
-                    <Card>
-                      <CardHeader title={`${activeDeptObj.name} — কার্যক্রম ও টাস্ক এন্ট্রি`} subtitle="দায়িত্ব সিলেক্ট করুন, প্রয়োজনে নোট লিখুন" />
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          const chosenArea = selectedArea || areaMap.list[0];
-                          const amountPart = isAccounts && entryAmount ? ` — ৳${Number(entryAmount).toLocaleString()}` : '';
-                          const notePart = newTaskTitle.trim() ? ` — ${newTaskTitle.trim()}` : '';
-                          const ok = await insertTaskToSupabase(activeDeptId, `${chosenArea}${amountPart}${notePart}`, taskStatus);
-                          if (ok) { setNewTaskTitle(''); setEntryAmount(''); }
-                        }}
-                        className="form-row"
-                      >
-                        <select className="input" style={{ flex: '2 1 320px', fontWeight: 600 }} value={selectedArea || areaMap.list[0]} onChange={(e) => setSelectedArea(e.target.value)}>
-                          {areaMap.list.map(item => <option key={item} value={item}>{item}</option>)}
-                        </select>
-
-                        {isAccounts && (
-                          <input type="number" className="input" style={{ flex: '0 1 160px' }} placeholder="টাকা (৳) ঐচ্ছিক"
-                            value={entryAmount} onChange={(e) => setEntryAmount(e.target.value)} />
-                        )}
-
-                        <input type="text" className="input" style={{ flex: '2 1 240px' }} placeholder="কাজের বিস্তারিত নোট (ঐচ্ছিক)..." value={newTaskTitle} onChange={(e) => setNewTaskTitle(e.target.value)} />
-                        <select className="input" style={{ flex: '0 1 160px', fontWeight: 600 }} value={taskStatus} onChange={(e) => setTaskStatus(e.target.value)}>
-                          {customOptions.statuses.map(st => <option key={st} value={st}>{st}</option>)}
-                        </select>
-                        <button type="submit" className="btn btn-primary"><Plus size={16} /> যুক্ত করুন</button>
-                      </form>
-
-                      <div className="divider-dash">
-                        <input type="text" className="input" style={{ flex: '1 1 260px', maxWidth: 340 }} placeholder="নতুন কাজের ক্যাটাগরি বা স্ট্যাটাস লিখুন..." value={newOptionText} onChange={(e) => setNewOptionText(e.target.value)} />
-                        <button type="button" className="btn btn-dark btn-sm" onClick={() => handleAddCustomOption(areaMap.key)}>+ নতুন কাজের ক্যাটাগরি</button>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleAddCustomOption('statuses')}>+ নতুন Status</button>
-                      </div>
-                    </Card>
-                  </div>
-                );
-              })()}
-
-              {/* TASK TABLE FOR STANDARD DEPTS */}
-              {!['dashboard', 'admin', 'creative_it', 'factory', 'fabric_stock', 'orders'].includes(activeDeptId) && (
-                <Card>
-                  <CardHeader
-                    title={`${activeDeptObj.name} — কাজের টেবিল (${applyFilters(deptTasks).length}) ${selectedHistoryDate ? `[${selectedHistoryDate}]` : '[সব তারিখ]'}`}
-                    right={renderToolbar(false)}
-                  />
-                  {renderTaskTable(applyFilters(deptTasks), { canDelete: currentUser.id === 'dashboard' })}
-                </Card>
-              )}
+              {/* 6. OTHER DEPARTMENTS */}
+              {activeDeptId === 'marketing' && <DigitalMarketing />}
+              {activeDeptId === 'manager' && <GeneralManager />}
+              {activeDeptId === 'head_sales' && <HeadOfOperation />}
+              {activeDeptId === 'senior_accounts' && <SeniorAccounts />}
+              {activeDeptId === 'cc_coordinator' && <CallCenterCoordinator />}
+              {activeDeptId === 'cc_leader_morning' && <CallCenterLeader shift="Morning" />}
+              {activeDeptId === 'cc_leader_evening' && <CallCenterLeader shift="Evening" />}
+              {activeDeptId === 'reception' && <ReceptionDesk />}
+              </SafeArea>
             </>
           )}
         </main>
@@ -3262,5 +2890,6 @@ export default function App() {
 
       {notice && <div className={`toast ${notice.type}`}>{notice.text}</div>}
     </div>
+    </ERPContext.Provider>
   );
 }

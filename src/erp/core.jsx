@@ -1,0 +1,916 @@
+import React, { createContext, useContext, useMemo, useState } from 'react';
+import {
+  Plus, Pencil, Trash2, X, Download, Search, Settings, Send, Check, Clock,
+  MessageSquare, ListChecks, ChevronDown, ChevronUp, Flag
+} from 'lucide-react';
+
+// =========================================================================
+// SHARED CONTEXT — App.jsx provides data + actions to every department page
+// =========================================================================
+export const ERPContext = createContext(null);
+export const useERP = () => useContext(ERPContext);
+
+// =========================================================================
+// HELPERS
+// =========================================================================
+export const num = (v) => Number(v || 0);
+export const money = (v) => `৳${Math.round(num(v)).toLocaleString('en-IN')}`;
+export const fmtNum = (v) => Math.round(num(v)).toLocaleString('en-IN');
+export const pct = (a, b) => (num(b) > 0 ? Math.round((num(a) / num(b)) * 100) : 0);
+export const localDateStr = (d = new Date()) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+export const shiftDate = (ds, delta) => {
+  const [y, m, d] = ds.split('-').map(Number);
+  return localDateStr(new Date(y, m - 1, d + delta));
+};
+export const nowTime = () => new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+export const nowHM = () => {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+export const minutesBetween = (a, b) => {
+  if (!a || !b) return 0;
+  const [h1, m1] = a.split(':').map(Number);
+  const [h2, m2] = b.split(':').map(Number);
+  return Math.max(0, (h2 * 60 + m2) - (h1 * 60 + m1));
+};
+export const fmtDuration = (mins) => {
+  if (!mins) return '—';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h ? `${h}ঘ ${m}মি` : `${m} মিনিট`;
+};
+export const isDoneStatus = (s) => s === 'Done' || s === 'Completed';
+export const cleanNo = (c) => String(c || '').replace(/^\d+\.\s*/, '');
+
+// Assignment meta lives inside the task title: [FROM:id] [DUE:date] [TO:person] [Priority]
+export const parseTask = (task) => {
+  const raw = task.title || '';
+  const date = (raw.match(/^\[(\d{4}-\d{2}-\d{2})\]/) || [])[1] || (task.created_at ? localDateStr(new Date(task.created_at)) : '');
+  const from = (raw.match(/\[FROM:([^\]]+)\]/) || [])[1] || '';
+  const due = (raw.match(/\[DUE:([^\]]+)\]/) || [])[1] || '';
+  const to = (raw.match(/\[TO:([^\]]+)\]/) || [])[1] || '';
+  const prio = (raw.match(/\[(Urgent|High|Normal)\]/) || [])[1] || '';
+  const text = raw
+    .replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, '')
+    .replace(/\[(FROM|DUE|TO):[^\]]*\]\s*/g, '')
+    .replace(/\[(Urgent|High|Normal)\]\s*/, '')
+    .trim();
+  return { ...task, date, from, due, to, prio, text };
+};
+
+export const downloadCsv = (filename, header, rows) => {
+  const esc = (v) => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [header.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))];
+  const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+};
+
+// =========================================================================
+// EXTRA CSS (appended after the main ENTERPRISE_CSS)
+// =========================================================================
+export const EXTRA_CSS = `
+  .x-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 20px; }
+  .x-grid-3 > .card { margin-top: 0 !important; }
+  .x-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 20px; }
+  .x-kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px; text-align: left; position: relative; overflow: hidden; }
+  .x-kpi.click { cursor: pointer; transition: transform .12s, border-color .12s; }
+  .x-kpi.click:hover { transform: translateY(-1px); border-color: #93B4F8; }
+  .x-kpi::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--k, var(--primary)); }
+  .x-kpi .l { font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .x-kpi .v { font-size: 24px; font-weight: 800; color: var(--text-strong); font-family: var(--font-num); margin-top: 4px; line-height: 1.2; }
+  .x-kpi .s { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+  .x-kpi .hint { position: absolute; right: 12px; top: 12px; font-size: 10.5px; color: var(--primary); font-weight: 700; }
+  .x-modal-bg { position: fixed; inset: 0; z-index: 150; background: rgba(15,23,42,.55); display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; overflow-y: auto; }
+  .x-modal { width: 100%; max-width: 640px; background: #fff; border-radius: 16px; padding: 22px; box-shadow: 0 30px 60px -20px rgba(0,0,0,.35); animation: fadeUp .18s ease; }
+  .x-modal.wide { max-width: 980px; }
+  .x-sec-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .x-step { display: grid; grid-template-columns: 30px 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 8px; background: #fff; }
+  .x-step.done { background: #F3FBF6; border-color: #BFE5CC; }
+  .x-step .no { width: 28px; height: 28px; border-radius: 8px; background: #EEF2F7; color: #475569; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; font-family: var(--font-num); }
+  .x-step.done .no { background: var(--green); color: #fff; }
+  .x-step .t { font-size: 13.5px; font-weight: 600; color: var(--text-strong); }
+  .x-step .m { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .x-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: #fff; font-size: 12.5px; font-weight: 700; color: var(--text-strong); cursor: pointer; }
+  .x-chip.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+  .x-chip b { font-family: var(--font-num); }
+  .x-bell { position: relative; }
+  .x-bell .dot { position: absolute; top: -6px; right: -6px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; background: #E11D24; color: #fff; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; font-family: var(--font-num); }
+  .x-drop { position: absolute; right: 0; top: 46px; width: 380px; max-width: 92vw; background: #fff; border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 24px 50px -16px rgba(15,23,42,.35); z-index: 90; overflow: hidden; }
+  .x-drop-head { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; font-weight: 800; font-size: 13.5px; }
+  .x-note { padding: 12px 16px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .x-note:hover { background: #F8FAFC; }
+  .x-note.new { background: #F1F6FF; }
+  .x-banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; background: linear-gradient(90deg, #FFF7E6, #FFFDF7); border: 1px solid #F6D68B; margin-bottom: 18px; font-size: 13px; font-weight: 600; color: #7A4B00; flex-wrap: wrap; }
+  .x-notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 12px; background: #EEF4FF; border: 1px solid #C7D7FB; margin-bottom: 10px; font-size: 13px; }
+  .x-split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px; margin-bottom: 20px; }
+  .x-split > .card { margin-top: 0 !important; }
+  .x-vs { display: flex; align-items: baseline; gap: 6px; }
+  .x-vs .big { font-size: 30px; font-weight: 800; font-family: var(--font-num); color: var(--text-strong); }
+  .x-vs .of { font-size: 14px; font-weight: 700; color: var(--muted); font-family: var(--font-num); }
+  .x-progress { height: 12px; background: #E8EDF4; border-radius: 999px; overflow: hidden; margin-top: 10px; }
+  .x-progress > div { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #1D4ED8, #38BDF8); transition: width .4s; }
+  .x-progress.green > div { background: linear-gradient(90deg, #15803D, #4ADE80); }
+  .x-progress.amber > div { background: linear-gradient(90deg, #B45309, #FBBF24); }
+  .x-progress.red > div { background: linear-gradient(90deg, #B91C1C, #F87171); }
+  .x-list-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
+  .x-list-row:last-child { border-bottom: none; }
+  .x-mini-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 6px; box-shadow: var(--shadow); }
+  .x-mini-tabs button { border: none; background: transparent; padding: 9px 16px; border-radius: 10px; font-weight: 700; font-size: 13px; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+  .x-mini-tabs button.on { background: var(--primary); color: #fff; }
+  .x-mini-tabs button .cnt { background: rgba(0,0,0,.08); padding: 1px 7px; border-radius: 999px; font-size: 11px; font-family: var(--font-num); }
+  .x-mini-tabs button.on .cnt { background: rgba(255,255,255,.25); }
+  .x-person { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: #fff; }
+  .x-avatar { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12.5px; color: #fff; flex-shrink: 0; }
+  .x-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .x-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end; padding: 14px; background: var(--surface-2); border: 1px dashed var(--border-strong); border-radius: 12px; margin-bottom: 14px; }
+  .x-form .wide { grid-column: 1 / -1; }
+  .x-icon-btn { background: #EEF2F7; color: #334155; border: none; border-radius: 8px; padding: 6px 8px; cursor: pointer; display: inline-flex; align-items: center; }
+  .x-icon-btn:hover { background: #E2E8F0; }
+  .x-icon-btn.red { background: var(--red-soft); color: var(--red); }
+  .x-icon-btn.green { background: var(--green-soft); color: var(--green); }
+  .x-icon-btn.blue { background: var(--primary-soft); color: var(--primary); }
+  .x-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; background: var(--surface-2); border-radius: 12px; }
+  .x-dept-tile { padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: #fff; cursor: pointer; text-align: left; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+  .x-dept-tile:hover { border-color: #93B4F8; box-shadow: var(--shadow); }
+  .x-tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+  .x-status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .x-code-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .x-code { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; background: #fff; }
+  .x-code .c { font-size: 12px; font-weight: 800; color: var(--primary); font-family: var(--font-num); }
+  .x-code .q { font-size: 20px; font-weight: 800; font-family: var(--font-num); color: var(--text-strong); }
+  .studio-stack .page-header { background: linear-gradient(120deg, #0B1F3A, #1B3A68); padding: 20px 22px; border-radius: 18px; margin-bottom: 0; }
+  .studio-stack .page-header .page-title { color: #fff !important; }
+  .studio-stack .page-header .page-sub { color: #B9C7DC; }
+  .studio-stack .page-header .page-icon { background: rgba(255,255,255,.12); color: #fff; }
+  .studio-stack .studio-panel { border-radius: 18px; }
+  .studio-task-card { border-radius: 14px; box-shadow: 0 1px 2px rgba(15,23,42,.04); transition: box-shadow .15s; }
+  .studio-task-card:hover { box-shadow: 0 8px 22px -12px rgba(15,23,42,.25); }
+  @media (max-width: 1100px) { .x-split { grid-template-columns: 1fr; } }
+  @media print {
+    .sidebar, .topbar, .cal-bar, .no-print, .x-mini-tabs, .hero, .x-banner, .x-notice, .toast { display: none !important; }
+    body, #root, .app-shell, .main-col { background: #fff !important; display: block !important; }
+    .content { padding: 0 !important; max-width: none !important; }
+    .card, .x-kpi { box-shadow: none !important; break-inside: avoid; }
+    .table-wrap { max-height: none !important; overflow: visible !important; }
+    .x-split, .x-grid-3, .grid-2 { grid-template-columns: 1fr 1fr !important; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+`;
+
+// Keeps one broken section from blanking the whole app
+export class SafeArea extends React.Component {
+  constructor(p) { super(p); this.state = { err: null }; }
+  static getDerivedStateFromError(err) { return { err }; }
+  componentDidUpdate(prev) { if (prev.resetKey !== this.props.resetKey && this.state.err) this.setState({ err: null }); }
+  render() {
+    if (this.state.err) {
+      return (
+        <div className="card" style={{ textAlign: 'center', padding: 40 }}>
+          <div style={{ fontSize: 30 }}>⚠️</div>
+          <div className="card-title" style={{ marginTop: 8 }}>এই অংশটি লোড করতে সমস্যা হয়েছে</div>
+          <div className="card-sub" style={{ margin: '6px 0 14px' }}>{String(this.state.err.message || this.state.err)}</div>
+          <button type="button" className="btn btn-primary" onClick={() => this.setState({ err: null })}>আবার চেষ্টা করুন</button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// =========================================================================
+// SMALL UI PRIMITIVES
+// =========================================================================
+export const Card = ({ children, style, className = '' }) => (
+  <div className={`card ${className}`} style={style}>{children}</div>
+);
+
+export const SectionHead = ({ title, sub, right, icon: Icon }) => (
+  <div className="x-sec-head">
+    <div>
+      <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {Icon && <Icon size={17} color="#1D4ED8" />} {title}
+      </div>
+      {sub && <div className="card-sub">{sub}</div>}
+    </div>
+    {right}
+  </div>
+);
+
+export const PageHead = ({ icon: Icon, title, sub, right }) => (
+  <div className="page-header" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+      {Icon && <div className="page-icon"><Icon size={22} /></div>}
+      <div>
+        <h2 className="page-title">{title}</h2>
+        {sub && <p className="page-sub">{sub}</p>}
+      </div>
+    </div>
+    {right}
+  </div>
+);
+
+const TONE = { blue: '#1D4ED8', green: '#15803D', amber: '#D97706', red: '#B91C1C', indigo: '#4338CA', purple: '#6D28D9', gray: '#64748B', teal: '#0F766E' };
+export const Kpi = ({ label, value, sub, tone = 'blue', icon: Icon, onClick, hint }) => (
+  <div className={`x-kpi ${onClick ? 'click' : ''}`} style={{ '--k': TONE[tone] || tone }} onClick={onClick}>
+    {onClick && <span className="hint">{hint || 'বিস্তারিত →'}</span>}
+    <div className="l">{Icon && <Icon size={14} color={TONE[tone]} />} {label}</div>
+    <div className="v">{value}</div>
+    {sub && <div className="s">{sub}</div>}
+  </div>
+);
+
+export const Progress = ({ value, tone }) => {
+  const v = Math.max(0, Math.min(100, num(value)));
+  const t = tone || (v >= 80 ? 'green' : v >= 50 ? '' : v >= 25 ? 'amber' : 'red');
+  return <div className={`x-progress ${t}`}><div style={{ width: `${v}%` }} /></div>;
+};
+
+export const Modal = ({ title, sub, onClose, children, wide }) => (
+  <div className="x-modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className={`x-modal ${wide ? 'wide' : ''}`}>
+      <div className="card-head">
+        <div>
+          <div className="card-title" style={{ fontSize: 16 }}>{title}</div>
+          {sub && <div className="card-sub">{sub}</div>}
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+      </div>
+      {children}
+    </div>
+  </div>
+);
+
+export const MiniTabs = ({ tabs, value, onChange }) => (
+  <div className="x-mini-tabs">
+    {tabs.map(t => {
+      const Icon = t.icon;
+      return (
+        <button key={t.id} type="button" className={value === t.id ? 'on' : ''} onClick={() => onChange(t.id)}>
+          {Icon && <Icon size={15} />} {t.label}
+          {t.count !== undefined && <span className="cnt">{t.count}</span>}
+        </button>
+      );
+    })}
+  </div>
+);
+
+export const Bars = ({ data, height = 150, valueFmt = fmtNum, color }) => {
+  const max = Math.max(1, ...data.map(d => num(d.value)));
+  return (
+    <div className="bars" style={{ height, gap: data.length > 14 ? 3 : 10 }}>
+      {data.map((d, i) => (
+        <div key={d.label + i} className="bar-col" title={`${d.title || d.label}: ${valueFmt(d.value)}`}>
+          {data.length <= 14 && <span className="bar-val">{d.value ? valueFmt(d.value) : ''}</span>}
+          <div className="bar-track" style={{ maxWidth: data.length > 14 ? 'none' : 34 }}>
+            <div className="bar-solid" style={{ height: `${(num(d.value) / max) * 100}%`, opacity: d.value ? 1 : 0.25, background: color }} />
+          </div>
+          <span className="bar-label" style={{ fontSize: data.length > 14 ? 9.5 : 10.5 }}>{d.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+export const HBars = ({ rows, valueFmt = fmtNum, onRowClick }) => {
+  const max = Math.max(1, ...rows.map(r => num(r.value)));
+  if (rows.length === 0) return <div className="x-empty">কোনো ডেটা নেই</div>;
+  return rows.map((r, i) => (
+    <div key={r.label + i} className="hbar-row" style={{ cursor: onRowClick ? 'pointer' : 'default' }} onClick={() => onRowClick && onRowClick(r)}>
+      <div className="hbar-name" title={r.label}>{r.label}</div>
+      <div className="hbar-track"><div className="hbar-fill" style={{ width: `${(num(r.value) / max) * 100}%`, background: r.color }} /></div>
+      <div className="hbar-val">{valueFmt(r.value)}</div>
+    </div>
+  ));
+};
+
+const AV_COLORS = ['#1D4ED8', '#15803D', '#B45309', '#6D28D9', '#0F766E', '#B91C1C', '#4338CA', '#BE185D'];
+export const Avatar = ({ name }) => {
+  const s = String(name || '?');
+  const c = AV_COLORS[s.split('').reduce((a, ch) => a + ch.charCodeAt(0), 0) % AV_COLORS.length];
+  return <span className="x-avatar" style={{ background: c }}>{s.trim().slice(0, 1).toUpperCase()}</span>;
+};
+
+export const StatusBadge = ({ status }) => {
+  const map = { Done: 'green', Completed: 'green', Pending: 'amber', 'In Progress': 'blue', Delayed: 'red', 'Need Approval': 'purple' };
+  return <span className={`badge ${map[status] || 'gray'}`}>{status}</span>;
+};
+
+export const PrioBadge = ({ prio }) => {
+  if (!prio) return null;
+  const map = { Urgent: ['red', '🔴'], High: ['amber', '🟠'], Normal: ['green', '🟢'] };
+  const [c, e] = map[prio] || ['gray', ''];
+  return <span className={`badge ${c}`}>{e} {prio}</span>;
+};
+
+// =========================================================================
+// CONFIG-BACKED EDITABLE LIST (categories, steps, platforms ... without code)
+// =========================================================================
+export function ListEditor({ configKey, defaults, title, onClose, withTime = false }) {
+  const { getConfig, setConfig } = useERP();
+  const list = getConfig(configKey, defaults);
+  const [items, setItems] = useState(list.map(x => (typeof x === 'string' ? { name: x, time: '' } : x)));
+  const [txt, setTxt] = useState('');
+  const [tm, setTm] = useState('');
+  const save = async () => {
+    const out = withTime ? items.filter(i => i.name.trim()) : items.map(i => i.name).filter(n => n.trim());
+    await setConfig(configKey, out);
+    onClose();
+  };
+  const move = (i, d) => {
+    const j = i + d;
+    if (j < 0 || j >= items.length) return;
+    const n = [...items];
+    [n[i], n[j]] = [n[j], n[i]];
+    setItems(n);
+  };
+  return (
+    <Modal title={title || 'লিস্ট এডিট করুন'} sub="নতুন যোগ, নাম পরিবর্তন, ক্রম পরিবর্তন বা মুছে ফেলুন — সেভ করলেই সব জায়গায় আপডেট হবে" onClose={onClose}>
+      <div style={{ maxHeight: 420, overflowY: 'auto', marginBottom: 12 }}>
+        {items.map((it, i) => (
+          <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
+            <span style={{ width: 24, fontWeight: 800, color: 'var(--muted)', fontSize: 12 }}>{i + 1}</span>
+            <input className="input" value={it.name} onChange={e => setItems(items.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
+            {withTime && <input className="input" type="time" style={{ width: 120 }} value={it.time || ''} onChange={e => setItems(items.map((x, k) => (k === i ? { ...x, time: e.target.value } : x)))} />}
+            <button type="button" className="x-icon-btn" onClick={() => move(i, -1)}><ChevronUp size={14} /></button>
+            <button type="button" className="x-icon-btn" onClick={() => move(i, 1)}><ChevronDown size={14} /></button>
+            <button type="button" className="x-icon-btn red" onClick={() => setItems(items.filter((_, k) => k !== i))}><Trash2 size={14} /></button>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 16 }}>
+        <input className="input" placeholder="নতুন আইটেম লিখুন..." value={txt} onChange={e => setTxt(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && txt.trim()) { e.preventDefault(); setItems([...items, { name: txt.trim(), time: tm }]); setTxt(''); setTm(''); } }} />
+        {withTime && <input className="input" type="time" style={{ width: 120 }} value={tm} onChange={e => setTm(e.target.value)} />}
+        <button type="button" className="btn btn-dark btn-sm" onClick={() => { if (txt.trim()) { setItems([...items, { name: txt.trim(), time: tm }]); setTxt(''); setTm(''); } }}><Plus size={14} /> যোগ</button>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <button type="button" className="btn btn-ghost" onClick={onClose}>বাতিল</button>
+        <button type="button" className="btn btn-primary" onClick={save}><Check size={15} /> সেভ করুন</button>
+      </div>
+    </Modal>
+  );
+}
+
+export const useList = (key, defaults) => {
+  const { getConfig } = useERP();
+  return getConfig(key, defaults);
+};
+
+// =========================================================================
+// GENERIC RECORD MANAGER — add / edit / delete / search / CSV for any table
+// fields: [{ key, label, type: text|number|money|date|time|select|textarea, options, optionsKey, required, default, hideInTable, width }]
+// =========================================================================
+const fieldOptions = (f, getConfig) => (f.optionsKey ? getConfig(f.optionsKey, f.options || []) : f.options || []);
+
+export function RecordForm({ fields, initial, onSubmit, onCancel, submitLabel = 'সেভ করুন' }) {
+  const { getConfig } = useERP();
+  const [form, setForm] = useState(initial);
+  return (
+    <form className="x-form" onSubmit={(e) => { e.preventDefault(); onSubmit(form); }}>
+      {fields.filter(f => !f.computed).map(f => {
+        const v = form[f.key] ?? '';
+        const set = (val) => setForm({ ...form, [f.key]: val });
+        let input;
+        if (f.type === 'select') {
+          const opts = fieldOptions(f, getConfig);
+          input = (
+            <select className="input" value={v} required={f.required} onChange={e => set(e.target.value)}>
+              {!f.required && <option value="">— নির্বাচন —</option>}
+              {[...new Set([...opts, ...(v && !opts.includes(v) ? [v] : [])])].map(o => <option key={o} value={o}>{o}</option>)}
+            </select>
+          );
+        } else if (f.type === 'textarea') {
+          input = <textarea className="input" rows={2} value={v} required={f.required} onChange={e => set(e.target.value)} placeholder={f.placeholder} />;
+        } else {
+          const t = f.type === 'money' ? 'number' : (f.type || 'text');
+          input = <input className="input" type={t} step={t === 'number' ? 'any' : undefined} value={v} required={f.required} onChange={e => set(e.target.value)} placeholder={f.placeholder} />;
+        }
+        return (
+          <label key={f.key} className={`field ${f.type === 'textarea' || f.wide ? 'wide' : ''}`}>
+            <span>{f.label}{f.required ? ' *' : ''}</span>{input}
+          </label>
+        );
+      })}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="submit" className="btn btn-primary"><Check size={15} /> {submitLabel}</button>
+        {onCancel && <button type="button" className="btn btn-ghost" onClick={onCancel}>বাতিল</button>}
+      </div>
+    </form>
+  );
+}
+
+export function RecordManager({
+  col, fields, title, sub, icon, dateKey = 'date', dateMode = 'day', filterFn, defaults = {},
+  sortFn, rowActions, emptyText, csvName, canEdit = true, addLabel = 'নতুন এন্ট্রি', startOpen = false, compact = false,
+  extraFilter
+}) {
+  const { getRecords, addRecord, updateRecord, deleteRecord, workDate, notify, getConfig } = useERP();
+  const [open, setOpen] = useState(startOpen);
+  const [editing, setEditing] = useState(null);
+  const [q, setQ] = useState('');
+  const [scope, setScope] = useState(dateMode);
+
+  let rows = getRecords(col);
+  if (filterFn) rows = rows.filter(filterFn);
+  if (dateKey && scope === 'day') rows = rows.filter(r => r[dateKey] === workDate);
+  if (dateKey && scope === 'month') rows = rows.filter(r => String(r[dateKey] || '').slice(0, 7) === workDate.slice(0, 7));
+  if (q.trim()) {
+    const s = q.toLowerCase();
+    rows = rows.filter(r => fields.some(f => String(r[f.key] ?? '').toLowerCase().includes(s)));
+  }
+  rows = [...rows].sort(sortFn || ((a, b) => String(b[dateKey] || '').localeCompare(String(a[dateKey] || '')) || b._id - a._id));
+
+  const tableFields = fields.filter(f => !f.hideInTable);
+  const sumFields = tableFields.filter(f => f.type === 'number' || f.type === 'money');
+  const initial = () => {
+    const o = {};
+    fields.forEach(f => {
+      if (f.computed) return;
+      if (f.default !== undefined) o[f.key] = typeof f.default === 'function' ? f.default() : f.default;
+      else if (f.type === 'date') o[f.key] = workDate;
+      else if (f.type === 'time' && f.nowDefault) o[f.key] = nowHM();
+      else if (f.type === 'select' && f.required) o[f.key] = fieldOptions(f, getConfig)[0] || '';
+      else o[f.key] = '';
+    });
+    return { ...o, ...defaults };
+  };
+  const display = (f, r) => {
+    const v = f.computed ? f.computed(r) : r[f.key];
+    if (f.render) return f.render(v, r);
+    if ((f.type === 'money' || f.type === 'number') && (v === '' || v === undefined || v === null)) return '—';
+    if (f.type === 'money') return money(v);
+    if (f.type === 'number') return fmtNum(v);
+    return v === '' || v === undefined || v === null ? '—' : String(v);
+  };
+
+  const exportCsv = () => downloadCsv(
+    `${csvName || col}-${scope === 'all' ? 'all' : scope === 'month' ? workDate.slice(0, 7) : workDate}.csv`,
+    tableFields.map(f => f.label),
+    rows.map(r => tableFields.map(f => (f.computed ? f.computed(r) : r[f.key])))
+  );
+
+  return (
+    <Card>
+      <SectionHead
+        title={title} sub={sub || `${rows.length} টি রেকর্ড • ${scope === 'day' ? workDate : scope === 'month' ? `${workDate.slice(0, 7)} মাস` : 'সব সময়'}`}
+        icon={icon}
+        right={
+          <div className="toolbar">
+            {!compact && (
+              <div className="search-box">
+                <Search size={15} />
+                <input className="input" placeholder="সার্চ..." value={q} onChange={e => setQ(e.target.value)} />
+              </div>
+            )}
+            {dateKey && (
+              <select className="input" style={{ width: 120 }} value={scope} onChange={e => setScope(e.target.value)}>
+                <option value="day">এই দিন</option>
+                <option value="month">এই মাস</option>
+                <option value="all">সব</option>
+              </select>
+            )}
+            {extraFilter}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={exportCsv}><Download size={14} /> CSV</button>
+            {canEdit && <button type="button" className="btn btn-primary btn-sm" onClick={() => { setOpen(!open); setEditing(null); }}><Plus size={14} /> {addLabel}</button>}
+          </div>
+        }
+      />
+      {open && !editing && (
+        <RecordForm fields={fields} initial={initial()} onCancel={() => setOpen(false)}
+          onSubmit={async (data) => {
+            const ok = await addRecord(col, data);
+            if (ok) { notify('সেভ হয়েছে ✓', 'ok'); setOpen(false); }
+          }} />
+      )}
+      {editing && (
+        <RecordForm key={editing._id} fields={fields} initial={editing} submitLabel="আপডেট করুন" onCancel={() => setEditing(null)}
+          onSubmit={async (data) => {
+            const clean = {};
+            Object.keys(data).forEach(k => { if (!k.startsWith('_')) clean[k] = data[k]; });
+            const ok = await updateRecord(editing._id, clean);
+            if (ok) { notify('আপডেট হয়েছে ✓', 'ok'); setEditing(null); }
+          }} />
+      )}
+      <div className="table-wrap" style={{ maxHeight: compact ? 340 : 520, overflowY: 'auto' }}>
+        <table className="erp-table">
+          <thead>
+            <tr>
+              <th style={{ width: 44 }}>#</th>
+              {tableFields.map(f => <th key={f.key} className={f.type === 'number' || f.type === 'money' ? 'num' : ''}>{f.label}</th>)}
+              {(canEdit || rowActions) && <th className="ta-right">অ্যাকশন</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr><td colSpan={tableFields.length + 2} className="empty">{emptyText || 'কোনো রেকর্ড নেই। "নতুন এন্ট্রি" বাটনে ক্লিক করে যোগ করুন।'}</td></tr>
+            ) : rows.map((r, i) => (
+              <tr key={r._id}>
+                <td style={{ color: 'var(--muted)', fontWeight: 700 }}>{i + 1}</td>
+                {tableFields.map(f => (
+                  <td key={f.key} className={f.type === 'number' || f.type === 'money' ? 'num' : ''}
+                    style={{ fontWeight: f.strong ? 700 : undefined, color: f.strong ? 'var(--text-strong)' : undefined }}>
+                    {display(f, r)}
+                  </td>
+                ))}
+                {(canEdit || rowActions) && (
+                  <td className="ta-right" style={{ whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'inline-flex', gap: 6 }}>
+                      {rowActions && rowActions(r)}
+                      {canEdit && <button type="button" className="x-icon-btn blue" title="এডিট" onClick={() => { setEditing(r); setOpen(false); }}><Pencil size={14} /></button>}
+                      {canEdit && <button type="button" className="x-icon-btn red" title="ডিলিট" onClick={() => deleteRecord(r._id)}><Trash2 size={14} /></button>}
+                    </div>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+          {rows.length > 0 && sumFields.length > 0 && (
+            <tfoot>
+              <tr>
+                <td />
+                {tableFields.map((f, i) => (
+                  <td key={f.key} className={f.type === 'number' || f.type === 'money' ? 'num' : ''}>
+                    {f.type === 'money' ? money(rows.reduce((a, r) => a + num(f.computed ? f.computed(r) : r[f.key]), 0))
+                      : f.type === 'number' ? fmtNum(rows.reduce((a, r) => a + num(f.computed ? f.computed(r) : r[f.key]), 0))
+                        : i === 0 ? 'মোট' : ''}
+                  </td>
+                ))}
+                {(canEdit || rowActions) && <td />}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+// =========================================================================
+// DAILY FOLLOW-UP CHECKLIST — editable steps + "Follow-up" button per step
+// =========================================================================
+export function FollowUpChecklist({ scope, listKey, defaults, title, sub, withTime = false, canEditSteps = true }) {
+  const { getConfig, getRecords, addRecord, deleteRecord, workDate, currentUser } = useERP();
+  const [editList, setEditList] = useState(false);
+  const [noteFor, setNoteFor] = useState(null);
+  const [noteText, setNoteText] = useState('');
+  const [showLog, setShowLog] = useState(null);
+  const raw = getConfig(listKey, defaults);
+  const steps = raw.map(x => (typeof x === 'string' ? { name: x, time: '' } : x));
+  const logs = getRecords('followup').filter(r => r.scope === scope && r.date === workDate);
+  const logsOf = (name) => logs.filter(l => l.step === name).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  const doneCount = steps.filter(s => logsOf(s.name).length > 0).length;
+  const p = pct(doneCount, steps.length);
+  const nowM = nowHM();
+
+  const doFollow = async (stepName, note = '', status = 'done') => {
+    await addRecord('followup', { scope, step: stepName, date: workDate, at: nowHM(), by: currentUser.name, note, status });
+  };
+
+  return (
+    <Card>
+      <SectionHead
+        icon={ListChecks}
+        title={title || 'দৈনিক ফলো-আপ চেকলিস্ট'}
+        sub={sub || `${workDate} • ${doneCount}/${steps.length} ধাপ ফলো-আপ হয়েছে`}
+        right={
+          <div className="toolbar">
+            <span className={`badge ${p >= 80 ? 'green' : p >= 40 ? 'amber' : 'red'}`} style={{ fontSize: 13, padding: '5px 12px' }}>{p}% সম্পন্ন</span>
+            {canEditSteps && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditList(true)}><Settings size={14} /> ধাপ এডিট</button>}
+          </div>
+        }
+      />
+      <Progress value={p} />
+      <div style={{ height: 14 }} />
+      {steps.map((s, i) => {
+        const l = logsOf(s.name);
+        const done = l.length > 0;
+        const last = l[l.length - 1];
+        const overdue = !done && s.time && s.time < nowM && workDate === localDateStr();
+        return (
+          <div key={s.name + i} className={`x-step ${done ? 'done' : ''}`} style={overdue ? { borderColor: '#F5C2C2', background: '#FFF8F8' } : undefined}>
+            <span className="no">{done ? <Check size={14} /> : i + 1}</span>
+            <div style={{ minWidth: 0 }}>
+              <div className="t">{s.name}</div>
+              <div className="m">
+                {s.time && <span style={{ marginRight: 8, color: overdue ? 'var(--red)' : undefined, fontWeight: overdue ? 700 : 500 }}><Clock size={11} style={{ verticalAlign: -1 }} /> {s.time}{overdue ? ' — সময় পার হয়েছে' : ''}</span>}
+                {done ? `শেষ ফলো-আপ: ${last.at} • ${last.by}${last.note ? ` — ${last.note}` : ''}${l.length > 1 ? ` • মোট ${l.length} বার` : ''}` : (!s.time ? 'এখনও ফলো-আপ হয়নি' : '')}
+              </div>
+              {noteFor === s.name && (
+                <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                  <input className="input" autoFocus placeholder="ফলো-আপ নোট (কী করা হলো / পরবর্তী অ্যাকশন)..." value={noteText} onChange={e => setNoteText(e.target.value)}
+                    onKeyDown={async e => { if (e.key === 'Enter') { e.preventDefault(); await doFollow(s.name, noteText.trim()); setNoteFor(null); setNoteText(''); } }} />
+                  <button type="button" className="btn btn-primary btn-sm" onClick={async () => { await doFollow(s.name, noteText.trim()); setNoteFor(null); setNoteText(''); }}>সেভ</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setNoteFor(null)}><X size={13} /></button>
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              {l.length > 0 && <button type="button" className="x-icon-btn" title="লগ দেখুন" onClick={() => setShowLog(s.name)}><MessageSquare size={14} /> <span style={{ fontSize: 11, fontWeight: 800, marginLeft: 3 }}>{l.length}</span></button>}
+              <button type="button" className={`btn btn-sm ${done ? 'btn-done on' : 'btn-done'}`} onClick={() => doFollow(s.name)}>✓ ফলো-আপ</button>
+              <button type="button" className="x-icon-btn blue" title="নোট সহ ফলো-আপ" onClick={() => { setNoteFor(s.name); setNoteText(''); }}><Pencil size={14} /></button>
+            </div>
+          </div>
+        );
+      })}
+      {editList && <ListEditor configKey={listKey} defaults={defaults} withTime={withTime} title="ফলো-আপ ধাপগুলো এডিট করুন" onClose={() => setEditList(false)} />}
+      {showLog && (
+        <Modal title={`ফলো-আপ লগ — ${showLog}`} sub={workDate} onClose={() => setShowLog(null)}>
+          {logsOf(showLog).map(l => (
+            <div key={l._id} className="x-list-row">
+              <div><b style={{ fontFamily: 'var(--font-num)' }}>{l.at}</b> • {l.by}<div style={{ color: 'var(--muted)', fontSize: 12.5 }}>{l.note || 'নোট নেই'}</div></div>
+              <button type="button" className="x-icon-btn red" onClick={() => deleteRecord(l._id)}><Trash2 size={13} /></button>
+            </div>
+          ))}
+        </Modal>
+      )}
+    </Card>
+  );
+}
+
+// =========================================================================
+// TASK ASSIGNMENT (Boss / GM / Head of Operation / Creative ...)
+// =========================================================================
+export function AssignTaskForm({ compact = false, defaultDept, onDone }) {
+  const { USERS, assignTask, currentUser, workDate, notify } = useERP();
+  const depts = USERS.filter(u => u.id !== 'dashboard' && u.id !== 'orders' && u.id !== currentUser.id);
+  const [dept, setDept] = useState(defaultDept || depts[0]?.id);
+  const [person, setPerson] = useState('');
+  const [prio, setPrio] = useState('High');
+  const [due, setDue] = useState(workDate);
+  const [text, setText] = useState('');
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!text.trim()) return;
+        const ok = await assignTask({ dept, person: person.trim(), prio, due, text: text.trim() });
+        if (ok) {
+          setText(''); setPerson('');
+          notify(`কাজ পাঠানো হয়েছে — ${USERS.find(u => u.id === dept)?.name} এ নোটিফিকেশন গেছে ✓`, 'ok');
+          onDone && onDone();
+        }
+      }}
+      style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10, alignItems: 'end' }}
+    >
+      <label className="field"><span>কোন ডিপার্টমেন্টে</span>
+        <select className="input" value={dept} onChange={e => setDept(e.target.value)}>
+          {depts.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
+      </label>
+      <label className="field"><span>নির্দিষ্ট ব্যক্তি (ঐচ্ছিক)</span>
+        <input className="input" placeholder="যেমন: রবি" value={person} onChange={e => setPerson(e.target.value)} />
+      </label>
+      <label className="field"><span>প্রায়োরিটি</span>
+        <select className="input" value={prio} onChange={e => setPrio(e.target.value)}>
+          <option value="Urgent">🔴 Urgent</option><option value="High">🟠 High</option><option value="Normal">🟢 Normal</option>
+        </select>
+      </label>
+      <label className="field"><span>ডেডলাইন</span>
+        <input className="input" type="date" value={due} onChange={e => setDue(e.target.value)} />
+      </label>
+      <label className="field" style={{ gridColumn: '1 / -1' }}><span>কাজের নির্দেশনা *</span>
+        <textarea className="input" rows={2} required placeholder="কী করতে হবে বিস্তারিত লিখুন..." value={text} onChange={e => setText(e.target.value)} />
+      </label>
+      <button type="submit" className="btn btn-primary" style={{ gridColumn: compact ? undefined : '1 / -1', justifySelf: 'start' }}><Send size={15} /> কাজ পাঠান ও নোটিফাই করুন</button>
+    </form>
+  );
+}
+
+export function AssignTaskButton({ label = 'কাজ দিন', defaultDept }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="btn btn-primary btn-sm" onClick={() => setOpen(true)}><Send size={14} /> {label}</button>
+      {open && (
+        <Modal title="নতুন কাজ অ্যাসাইন করুন" sub="যে ডিপার্টমেন্টে পাঠাবেন, তাদের প্যানেলে সাথে সাথে নোটিফিকেশন যাবে" onClose={() => setOpen(false)}>
+          <AssignTaskForm defaultDept={defaultDept} onDone={() => setOpen(false)} />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+// Notes / follow-ups attached to a task
+export function TaskNotes({ task, onClose }) {
+  const { getRecords, addRecord, deleteRecord, currentUser, toggleTaskStatus, USERS } = useERP();
+  const [txt, setTxt] = useState('');
+  const notes = getRecords('task_note').filter(n => n.taskId === task.id).sort((a, b) => a._id - b._id);
+  const p = parseTask(task);
+  return (
+    <Modal title="কাজের ফলো-আপ ও আপডেট" sub={`${USERS.find(u => u.id === task.role)?.name || task.role} • ${p.date}${p.due ? ` • ডেডলাইন ${p.due}` : ''}`} onClose={onClose}>
+      <div style={{ padding: 14, background: 'var(--surface-2)', borderRadius: 12, marginBottom: 14 }}>
+        <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+          <PrioBadge prio={p.prio} /> <StatusBadge status={task.status} />
+          {p.from && <span className="badge indigo">প্রেরক: {USERS.find(u => u.id === p.from)?.name || p.from}</span>}
+          {p.to && <span className="badge gray">দায়িত্বে: {p.to}</span>}
+        </div>
+        <div style={{ fontWeight: 700, color: 'var(--text-strong)' }}>{p.text}</div>
+      </div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
+        {['Pending', 'In Progress', 'Done', 'Delayed'].map(s => (
+          <button key={s} type="button" className={`btn btn-sm ${task.status === s ? 'btn-dark' : 'btn-ghost'}`} onClick={() => toggleTaskStatus(task, s)}>{s}</button>
+        ))}
+      </div>
+      <div style={{ maxHeight: 260, overflowY: 'auto', marginBottom: 10 }}>
+        {notes.length === 0 ? <div className="x-empty">এখনও কোনো ফলো-আপ নেই</div> : notes.map(n => (
+          <div key={n._id} className="x-list-row">
+            <div><b>{n.by}</b> <span style={{ color: 'var(--muted)', fontSize: 12 }}>• {n.date} {n.at}</span><div>{n.note}</div></div>
+            {(n.by === currentUser.name || currentUser.isBoss) && <button type="button" className="x-icon-btn red" onClick={() => deleteRecord(n._id)}><Trash2 size={13} /></button>}
+          </div>
+        ))}
+      </div>
+      <form style={{ display: 'flex', gap: 6 }} onSubmit={async e => {
+        e.preventDefault();
+        if (!txt.trim()) return;
+        await addRecord('task_note', { taskId: task.id, note: txt.trim(), by: currentUser.name, byId: currentUser.id, date: localDateStr(), at: nowHM() });
+        setTxt('');
+      }}>
+        <input className="input" placeholder="ফলো-আপ / আপডেট লিখুন..." value={txt} onChange={e => setTxt(e.target.value)} />
+        <button type="submit" className="btn btn-primary btn-sm"><Send size={13} /> পাঠান</button>
+      </form>
+    </Modal>
+  );
+}
+
+// Monitor of tasks across departments with follow-up
+export function TaskMonitor({ title = 'সকল ডিপার্টমেন্টের কাজ — মনিটর ও ফলো-আপ', onlyAssigned = false, onlyRole, sentBy, limitDate = true, showAssign = true }) {
+  const { tasks, USERS, workDate, getRecords, toggleTaskStatus, deleteTask, currentUser } = useERP();
+  const [dept, setDept] = useState('ALL');
+  const [st, setSt] = useState('OPEN');
+  const [q, setQ] = useState('');
+  const [scope, setScope] = useState(limitDate ? 'day' : 'all');
+  const [openTask, setOpenTask] = useState(null);
+  const noteCount = getRecords('task_note').reduce((acc, n) => { acc[n.taskId] = (acc[n.taskId] || 0) + 1; return acc; }, {});
+  const today = localDateStr();
+
+  let rows = tasks.map(parseTask).filter(t => t.role !== 'orders');
+  if (onlyRole) rows = rows.filter(t => t.role === onlyRole);
+  if (onlyAssigned) rows = rows.filter(t => t.from);
+  if (sentBy) rows = rows.filter(t => t.from === sentBy);
+  if (scope === 'day') rows = rows.filter(t => t.date === workDate || (!isDoneStatus(t.status) && t.from && t.date <= workDate));
+  if (scope === 'month') rows = rows.filter(t => t.date.slice(0, 7) === workDate.slice(0, 7));
+  if (dept !== 'ALL') rows = rows.filter(t => t.role === dept);
+  if (st === 'OPEN') rows = rows.filter(t => !isDoneStatus(t.status));
+  else if (st === 'DONE') rows = rows.filter(t => isDoneStatus(t.status));
+  else if (st === 'OVERDUE') rows = rows.filter(t => !isDoneStatus(t.status) && t.due && t.due < today);
+  if (q.trim()) rows = rows.filter(t => t.text.toLowerCase().includes(q.toLowerCase()) || (t.to || '').toLowerCase().includes(q.toLowerCase()));
+  const prioRank = { Urgent: 0, High: 1, Normal: 2, '': 3 };
+  rows.sort((a, b) => (isDoneStatus(a.status) - isDoneStatus(b.status)) || (prioRank[a.prio] - prioRank[b.prio]) || b.id - a.id);
+
+  const depts = USERS.filter(u => u.id !== 'dashboard' && u.id !== 'orders');
+  return (
+    <Card>
+      <SectionHead title={title} sub={`${rows.length} টি কাজ`} icon={Flag}
+        right={
+          <div className="toolbar">
+            <div className="search-box"><Search size={15} /><input className="input" placeholder="সার্চ..." value={q} onChange={e => setQ(e.target.value)} /></div>
+            {!onlyRole && (
+              <select className="input" style={{ width: 170 }} value={dept} onChange={e => setDept(e.target.value)}>
+                <option value="ALL">সব ডিপার্টমেন্ট</option>
+                {depts.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </select>
+            )}
+            <select className="input" style={{ width: 130 }} value={st} onChange={e => setSt(e.target.value)}>
+              <option value="OPEN">চলমান / বাকি</option><option value="OVERDUE">ডেডলাইন পার</option><option value="DONE">সম্পন্ন</option><option value="ALL">সব</option>
+            </select>
+            <select className="input" style={{ width: 110 }} value={scope} onChange={e => setScope(e.target.value)}>
+              <option value="day">এই দিন</option><option value="month">এই মাস</option><option value="all">সব</option>
+            </select>
+            {showAssign && <AssignTaskButton />}
+          </div>
+        }
+      />
+      <div className="table-wrap" style={{ maxHeight: 520, overflowY: 'auto' }}>
+        <table className="erp-table">
+          <thead><tr><th>#</th>{!onlyRole && <th>ডিপার্টমেন্ট</th>}<th>কাজ</th><th>প্রেরক</th><th>ডেডলাইন</th><th>স্ট্যাটাস</th><th className="ta-right">ফলো-আপ</th></tr></thead>
+          <tbody>
+            {rows.length === 0 ? <tr><td colSpan={7} className="empty">কোনো কাজ পাওয়া যায়নি</td></tr> : rows.map((t, i) => {
+              const overdue = !isDoneStatus(t.status) && t.due && t.due < today;
+              return (
+                <tr key={t.id} className={isDoneStatus(t.status) ? 'row-done' : ''}>
+                  <td style={{ color: 'var(--muted)', fontWeight: 700 }}>{i + 1}</td>
+                  {!onlyRole && <td><span className="badge blue">{USERS.find(u => u.id === t.role)?.name || t.role}</span></td>}
+                  <td style={{ maxWidth: 380 }}>
+                    <div className="task-text">{t.text}</div>
+                    <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                      <PrioBadge prio={t.prio} />{t.to && <span className="badge gray">👤 {t.to}</span>}
+                      <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{t.date} • {t.time}</span>
+                    </div>
+                  </td>
+                  <td style={{ fontSize: 12.5 }}>{t.from ? (USERS.find(u => u.id === t.from)?.name || t.from) : <span style={{ color: 'var(--muted)' }}>নিজস্ব</span>}</td>
+                  <td style={{ fontSize: 12.5, color: overdue ? 'var(--red)' : 'var(--muted)', fontWeight: overdue ? 800 : 600 }}>{t.due || '—'}{overdue ? ' ⚠' : ''}</td>
+                  <td>
+                    <select className="input" style={{ padding: '5px 8px', fontSize: 12, fontWeight: 600, width: 128 }} value={t.status} onChange={e => toggleTaskStatus(t, e.target.value)}>
+                      {[...new Set(['Pending', 'In Progress', 'Done', 'Delayed', 'Need Approval', t.status])].map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </td>
+                  <td className="ta-right" style={{ whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpenTask(t)}><MessageSquare size={13} /> ফলো-আপ {noteCount[t.id] ? `(${noteCount[t.id]})` : ''}</button>
+                      {(currentUser.isBoss || t.from === currentUser.id) && <button type="button" className="x-icon-btn red" onClick={() => deleteTask(t.id)}><Trash2 size={13} /></button>}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {openTask && <TaskNotes task={tasks.find(x => x.id === openTask.id) || openTask} onClose={() => setOpenTask(null)} />}
+    </Card>
+  );
+}
+
+// Inbox of tasks sent TO the current department by someone else
+export function AssignedInbox({ role }) {
+  const { tasks, USERS, toggleTaskStatus } = useERP();
+  const [openTask, setOpenTask] = useState(null);
+  const list = tasks.map(parseTask).filter(t => t.role === role && t.from && !isDoneStatus(t.status))
+    .sort((a, b) => b.id - a.id);
+  if (list.length === 0) return null;
+  return (
+    <>
+      <div className="x-banner">
+        <span style={{ fontSize: 18 }}>📌</span>
+        <span>আপনার কাছে <b>{list.length} টি</b> নতুন/চলমান কাজ পাঠানো হয়েছে:</span>
+      </div>
+      <Card style={{ marginBottom: 20, borderColor: '#F6D68B' }}>
+        {list.slice(0, 8).map(t => (
+          <div key={t.id} className="x-list-row">
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
+                <PrioBadge prio={t.prio} />
+                <span className="badge indigo">{USERS.find(u => u.id === t.from)?.name || t.from}</span>
+                {t.to && <span className="badge gray">👤 {t.to}</span>}
+                {t.due && <span className="badge gray">⏰ {t.due}</span>}
+              </div>
+              <div className="task-text">{t.text}</div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpenTask(t)}><MessageSquare size={13} /> আপডেট</button>
+              {t.status !== 'In Progress' && <button type="button" className="btn btn-pending btn-sm" onClick={() => toggleTaskStatus(t, 'In Progress')}>চলছে</button>}
+              <button type="button" className="btn btn-done btn-sm" onClick={() => toggleTaskStatus(t, 'Done')}>✓ সম্পন্ন</button>
+            </div>
+          </div>
+        ))}
+      </Card>
+      {openTask && <TaskNotes task={tasks.find(x => x.id === openTask.id) || openTask} onClose={() => setOpenTask(null)} />}
+    </>
+  );
+}
+
+// Department own task list (simple add + table)
+export function DeptTaskList({ role, title = 'দৈনিক কাজের তালিকা' }) {
+  const { insertTask, notify } = useERP();
+  const [txt, setTxt] = useState('');
+  return (
+    <div>
+      <Card style={{ marginBottom: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}>
+        <form className="form-row" onSubmit={async e => {
+          e.preventDefault();
+          if (!txt.trim()) return;
+          const ok = await insertTask(role, txt.trim(), 'Pending');
+          if (ok) { setTxt(''); notify('কাজ যুক্ত হয়েছে ✓', 'ok'); }
+        }}>
+          <input className="input grow" placeholder={`${title} — নতুন কাজ লিখুন...`} value={txt} onChange={e => setTxt(e.target.value)} />
+          <button type="submit" className="btn btn-primary"><Plus size={15} /> যোগ করুন</button>
+        </form>
+      </Card>
+      <TaskMonitor title={title} onlyRole={role} showAssign={false} />
+    </div>
+  );
+}
+
+// Notices (Admin publishes, everyone sees)
+export function NoticeBoard() {
+  const { getRecords, workDate } = useERP();
+  const list = getRecords('notice').filter(n => (!n.until || n.until >= workDate) && (!n.date || n.date <= workDate))
+    .sort((a, b) => b._id - a._id).slice(0, 3);
+  if (list.length === 0) return null;
+  return list.map(n => (
+    <div key={n._id} className="x-notice">
+      <span>📢</span>
+      <div><b>{n.title}</b>{n.body ? <span style={{ color: 'var(--muted)' }}> — {n.body}</span> : null}</div>
+    </div>
+  ));
+}
+
+export const useSelectedMonthDates = () => {
+  const { workDate } = useERP();
+  return useMemo(() => {
+    const [y, m] = workDate.split('-').map(Number);
+    const days = new Date(y, m, 0).getDate();
+    return Array.from({ length: days }, (_, i) => `${workDate.slice(0, 7)}-${String(i + 1).padStart(2, '0')}`);
+  }, [workDate]);
+};
