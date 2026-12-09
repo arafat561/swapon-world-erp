@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { Bell, Send } from 'lucide-react';
-import { ERPContext, EXTRA_CSS, SafeArea, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
+import { ERPContext, EXTRA_CSS, SafeArea, Modal, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
 import Executive from './erp/Executive.jsx';
 import { GeneralManager, HeadOfOperation, AdminExtras } from './erp/Management.jsx';
 import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDesk } from './erp/Frontline.jsx';
@@ -67,21 +67,30 @@ const SwaponLogo = ({ size = 42, showTagline = false, lightText = true }) => (
 // =========================================================================
 // DEPARTMENTS & STRICT ACCESS CONTROL
 // =========================================================================
+// Passwords are stored only as SHA-256 hashes. A department's password can be
+// changed from the app; the new hash is saved in the database (config pw_<id>).
+const hashPw = async (username, pw) => {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`swerp:${username.toLowerCase()}:${pw}`));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+};
+const SESSION_KEY = 'swerp_session';
+const SESSION_HOURS = 12;
+
 const USERS = [
-  { id: 'dashboard', username: 'boss', password: 'swapon@000', name: 'Executive Dashboard', title: 'Boss Master Control, Analytics & Attendance Overview', icon: Crown, isBoss: true },
-  { id: 'admin', username: 'admin', password: 'swapon@111', name: 'Admin Department', title: 'Daily Attendance Sheet (Head Office, Shift & Factory)', icon: ShieldCheck, isBoss: false },
-  { id: 'manager', username: 'gm', password: 'swapon@222', name: 'General Manager', title: '18-Point Daily Operations & Approval', icon: LayoutDashboard, isBoss: false },
-  { id: 'head_sales', username: 'sales', password: 'swapon@555', name: 'Head of Operation', title: 'Daily Operations, Team & Fulfillment Strategy', icon: TrendingUp, isBoss: false },
-  { id: 'senior_accounts', username: 'accounts', password: 'swapon@1010', name: 'Senior Accounts', title: 'Daily Ledger, Audit & Financial Report', icon: Calculator, isBoss: false },
-  { id: 'creative_it', username: 'creative', password: 'swapon@333', name: 'Creative IT', title: 'Video Editor, Graphic Design & Videographer', icon: Palette, isBoss: false },
-  { id: 'marketing', username: 'marketing', password: 'swapon@444', name: 'Digital Marketing', title: '18-Point Campaign, Ads & Growth', icon: Megaphone, isBoss: false },
-  { id: 'cc_coordinator', username: 'coordinator', password: 'swapon@666', name: 'Call Center Coordinator', title: 'Call Operations & Order Verification', icon: Headphones, isBoss: false },
-  { id: 'cc_leader_morning', username: 'leader_morning', password: 'swapon@777', name: 'Call Center Team Leader (Morning)', title: 'Morning Shift (9:00 AM) Agent Supervision & Follow-up', icon: UserCheck, isBoss: false },
-  { id: 'cc_leader_evening', username: 'leader_evening', password: 'swapon@778', name: 'Call Center Team Leader (Evening)', title: 'Evening Shift Agent Supervision & Follow-up', icon: UserCheck, isBoss: false },
-  { id: 'reception', username: 'reception', password: 'swapon@888', name: 'Reception Desk', title: 'Visitor, Courier & Front Office Log', icon: BellRing, isBoss: false },
-  { id: 'orders', username: 'orders', password: 'swapon@1212', name: 'Order Management', title: 'অর্ডার, কুরিয়ার ও ডেলিভারি ট্র্যাকিং', icon: ShoppingCart, isBoss: false },
-  { id: 'factory', username: 'factory', password: 'swapon@999', name: 'Factory Manager', title: "Swapon's World & Stone Rose Production", icon: Factory, isBoss: false },
-  { id: 'fabric_stock', username: 'fabric', password: 'swapon@1111', name: 'Fabric Stock Entry', title: 'Cloth Inventory, Cost & Shortage Ledger', icon: Layers, isBoss: false },
+  { id: 'dashboard', username: 'boss', pwHash: '73365b5a96be545611d49d7379219d69fe04240b079a22dfbe6fe2e209bb3990', name: 'Executive Dashboard', title: 'Boss Master Control, Analytics & Attendance Overview', icon: Crown, isBoss: true },
+  { id: 'admin', username: 'admin', pwHash: '39bce0a79fb5c95ed94c885212a10463dbe6fb99feb2af38ef081704559a1e1e', name: 'Admin Department', title: 'Daily Attendance Sheet (Head Office, Shift & Factory)', icon: ShieldCheck, isBoss: false },
+  { id: 'manager', username: 'gm', pwHash: 'ee9f79e4e81f384bdbfd42c3293272e57daab4ab154949b95ccbf7a5a2a86294', name: 'General Manager', title: '18-Point Daily Operations & Approval', icon: LayoutDashboard, isBoss: false },
+  { id: 'head_sales', username: 'sales', pwHash: 'd399a9d63a90d8acd1f6ac8de15f948ef50821fba23c76c3e67a6e49b209650a', name: 'Head of Operation', title: 'Daily Operations, Team & Fulfillment Strategy', icon: TrendingUp, isBoss: false },
+  { id: 'senior_accounts', username: 'accounts', pwHash: '6e96fd37ca1899f5f7f5f4b83d587a0745111d57abd5f8557b8f19616160c8cd', name: 'Senior Accounts', title: 'Daily Ledger, Audit & Financial Report', icon: Calculator, isBoss: false },
+  { id: 'creative_it', username: 'creative', pwHash: 'a75cc7c614428178eca7b0898f2cd365573103264690d552e28642fffb3dd0db', name: 'Creative IT', title: 'Video Editor, Graphic Design & Videographer', icon: Palette, isBoss: false },
+  { id: 'marketing', username: 'marketing', pwHash: '624050d71339bbfe19106c91004c38623028f910b0f16f3c88a1f9946f20cc62', name: 'Digital Marketing', title: '18-Point Campaign, Ads & Growth', icon: Megaphone, isBoss: false },
+  { id: 'cc_coordinator', username: 'coordinator', pwHash: 'a2d98fa31c1cbc494b0eff4a839be341ca045213c41dca8614cb00165ba8c58a', name: 'Call Center Coordinator', title: 'Call Operations & Order Verification', icon: Headphones, isBoss: false },
+  { id: 'cc_leader_morning', username: 'leader_morning', pwHash: 'aac8392080ef885911e4c6ace261542f29287f63d426aeef427c548ca6f27bf1', name: 'Call Center Team Leader (Morning)', title: 'Morning Shift (9:00 AM) Agent Supervision & Follow-up', icon: UserCheck, isBoss: false },
+  { id: 'cc_leader_evening', username: 'leader_evening', pwHash: 'bab5cc4729ee741a3edddb114b21be53ee8a9356f45f8dd9ae48bb1bcafd5a65', name: 'Call Center Team Leader (Evening)', title: 'Evening Shift Agent Supervision & Follow-up', icon: UserCheck, isBoss: false },
+  { id: 'reception', username: 'reception', pwHash: 'e1ac1e6e3caae7b24290c0fc409c0b4906fba0b1d3c4d9019c5027a357b2c97c', name: 'Reception Desk', title: 'Visitor, Courier & Front Office Log', icon: BellRing, isBoss: false },
+  { id: 'orders', username: 'orders', pwHash: '3924ca95f26ccd78db0e6632922352d45a327de8e398d3e88187dd568da71243', name: 'Order Management', title: 'অর্ডার, কুরিয়ার ও ডেলিভারি ট্র্যাকিং', icon: ShoppingCart, isBoss: false },
+  { id: 'factory', username: 'factory', pwHash: 'c361effb0fbc11c950d3b8d528fd5cb09630e94e523a6ff70987e16b461d5c75', name: 'Factory Manager', title: "Swapon's World & Stone Rose Production", icon: Factory, isBoss: false },
+  { id: 'fabric_stock', username: 'fabric', pwHash: '73d4fc8b77487466049eaf0bff31db6904eac20245ef3f41ad308648705a52ad', name: 'Fabric Stock Entry', title: 'Cloth Inventory, Cost & Shortage Ledger', icon: Layers, isBoss: false },
 ];
 
 const DEPT_GROUPS = [
@@ -1159,20 +1168,90 @@ export default function App() {
   // =========================================================================
   // LOGIN & CRUD HANDLERS
   // =========================================================================
-  const handleLogin = (e) => {
+  // Current password hash of a department: the one saved in the database wins over the built-in one
+  const currentHashOf = async (user) => {
+    try {
+      const { data, error } = await supabase.from('tasks').select('id,title').eq('role', 'rec:config').like('title', `%"key":"pw_${user.id}"%`).order('id', { ascending: false }).limit(1);
+      if (!error && data && data[0]) {
+        const v = JSON.parse(data[0].title)?.value;
+        if (typeof v === 'string' && v.length === 64) return v;
+      }
+    } catch (e) { /* fall back to built-in */ }
+    return user.pwHash;
+  };
+
+  const startSession = (user, hash) => {
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify({ id: user.id, h: hash.slice(0, 16), exp: Date.now() + SESSION_HOURS * 3600e3 })); } catch (e) { /* ignore */ }
+    setCurrentUser(user);
+    setActiveDeptId(user.id);
+  };
+
+  const handleLogout = () => {
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
+    setCurrentUser(null);
+    setTasks([]);
+  };
+
+  // Restore a session after page refresh (valid 12 hours, and only while the password is unchanged)
+  useEffect(() => {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (e) { raw = null; }
+    if (!raw || !raw.id || !raw.exp || raw.exp < Date.now()) { try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ } return; }
+    const user = USERS.find(u => u.id === raw.id);
+    if (!user) return;
+    currentHashOf(user).then(h => {
+      if (h.slice(0, 16) === raw.h) { setCurrentUser(user); setActiveDeptId(user.id); }
+      else { try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ } }
+    });
+    // eslint-disable-next-line
+  }, []);
+
+  const loginFails = useRef({ count: 0, until: 0 });
+  const handleLogin = async (e) => {
     e.preventDefault();
-    const matchedUser = USERS.find(
-      u => u.username.toLowerCase() === usernameInput.trim().toLowerCase() && u.password === passwordInput
-    );
-    if (matchedUser) {
-      setCurrentUser(matchedUser);
-      setActiveDeptId(matchedUser.id);
+    const lock = loginFails.current;
+    if (lock.until > Date.now()) {
+      setLoginError(`অনেকবার ভুল পাসওয়ার্ড দেওয়া হয়েছে। ${Math.ceil((lock.until - Date.now()) / 1000)} সেকেন্ড পর আবার চেষ্টা করুন।`);
+      return;
+    }
+    const user = USERS.find(u => u.username.toLowerCase() === usernameInput.trim().toLowerCase());
+    const typed = user ? await hashPw(user.username, passwordInput) : '';
+    const valid = user ? await currentHashOf(user) : null;
+    if (user && typed === valid) {
+      loginFails.current = { count: 0, until: 0 };
+      startSession(user, valid);
       setLoginError('');
       setUsernameInput('');
       setPasswordInput('');
     } else {
+      lock.count += 1;
+      if (lock.count >= 5) { lock.until = Date.now() + 60e3; lock.count = 0; }
       setLoginError('ইউজারনেম অথবা পাসওয়ার্ড সঠিক নয়! আবার চেষ্টা করুন।');
     }
+  };
+
+  // Change password: anyone can change their own (needs the old one); the boss can reset any department
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pwForm, setPwForm] = useState({ dept: '', old: '', next: '', again: '' });
+  const [pwMsg, setPwMsg] = useState('');
+  const savePassword = async (e) => {
+    e.preventDefault();
+    const isBossUser = currentUser.id === 'dashboard';
+    const target = USERS.find(u => u.id === (isBossUser ? (pwForm.dept || currentUser.id) : currentUser.id));
+    if (pwForm.next.length < 6) { setPwMsg('নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।'); return; }
+    if (pwForm.next !== pwForm.again) { setPwMsg('দুইবার দেওয়া নতুন পাসওয়ার্ড মিলছে না।'); return; }
+    if (!isBossUser || target.id === currentUser.id) {
+      const ok = (await hashPw(currentUser.username, pwForm.old)) === (await currentHashOf(currentUser));
+      if (!ok) { setPwMsg('বর্তমান পাসওয়ার্ড সঠিক নয়।'); return; }
+    }
+    const h = await hashPw(target.username, pwForm.next);
+    const saved = await setConfig(`pw_${target.id}`, h);
+    if (!saved) { setPwMsg('সেভ করা যায়নি, ইন্টারনেট দেখে আবার চেষ্টা করুন।'); return; }
+    if (target.id === currentUser.id) startSession(currentUser, h);
+    setPwOpen(false);
+    setPwForm({ dept: '', old: '', next: '', again: '' });
+    setPwMsg('');
+    notify(`${target.name} — পাসওয়ার্ড বদলানো হয়েছে ✓`, 'ok');
   };
 
   const handleAddCustomOption = (key) => {
@@ -1904,11 +1983,38 @@ export default function App() {
           <div style={{ fontSize: 12, color: '#8EA3C0', marginBottom: 10 }}>
             লগইন: <strong style={{ color: '#fff' }}>{currentUser.name}</strong>
           </div>
-          <button className="btn btn-danger btn-block" onClick={() => setCurrentUser(null)}>
+          <button className="btn btn-ghost btn-block" style={{ marginBottom: 8, color: '#C9D6EA', borderColor: 'rgba(255,255,255,.18)', background: 'transparent' }} onClick={() => { setPwMsg(''); setPwOpen(true); }}>
+            <Lock size={15} /> পাসওয়ার্ড বদলান
+          </button>
+          <button className="btn btn-danger btn-block" onClick={handleLogout}>
             <LogOut size={15} /> লগআউট
           </button>
         </div>
       </aside>
+
+      {pwOpen && (
+        <Modal title="🔒 পাসওয়ার্ড বদলান" sub="ডিপার্টমেন্ট লগইন সুরক্ষা" onClose={() => setPwOpen(false)}>
+          <form onSubmit={savePassword}>
+            <div style={{ display: 'grid', gap: 12 }}>
+              {currentUser.id === 'dashboard' && (
+                <label className="field"><span>কোন ডিপার্টমেন্টের পাসওয়ার্ড</span>
+                  <select className="input" value={pwForm.dept || currentUser.id} onChange={e => setPwForm({ ...pwForm, dept: e.target.value })}>
+                    {USERS.map(u => <option key={u.id} value={u.id}>{u.name} ({u.username})</option>)}
+                  </select>
+                </label>
+              )}
+              {(currentUser.id !== 'dashboard' || !pwForm.dept || pwForm.dept === currentUser.id) && (
+                <label className="field"><span>বর্তমান পাসওয়ার্ড</span><input className="input" type="password" required value={pwForm.old} onChange={e => setPwForm({ ...pwForm, old: e.target.value })} /></label>
+              )}
+              <label className="field"><span>নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</span><input className="input" type="password" required value={pwForm.next} onChange={e => setPwForm({ ...pwForm, next: e.target.value })} /></label>
+              <label className="field"><span>নতুন পাসওয়ার্ড আবার দিন</span><input className="input" type="password" required value={pwForm.again} onChange={e => setPwForm({ ...pwForm, again: e.target.value })} /></label>
+              {pwMsg && <div className="badge red" style={{ padding: '8px 12px', whiteSpace: 'normal' }}>{pwMsg}</div>}
+              <div className="card-sub">বস যেকোনো ডিপার্টমেন্টের পাসওয়ার্ড রিসেট করতে পারবেন। পাসওয়ার্ড বদলালে ওই ডিপার্টমেন্টের পুরনো লগইন সেশন বাতিল হয়ে যাবে।</div>
+              <button className="btn btn-primary" type="submit">সেভ করুন</button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {/* MAIN */}
       <div className="main-col">
