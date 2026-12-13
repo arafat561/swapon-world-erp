@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { Bell, Send } from 'lucide-react';
-import { ERPContext, EXTRA_CSS, SafeArea, Modal, CommandPalette, DeptGuide, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
+import { ERPContext, EXTRA_CSS, THEME_CSS, SafeArea, Modal, CommandPalette, DeptGuide, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
 import Executive from './erp/Executive.jsx';
 import { GeneralManager, HeadOfOperation, AdminExtras } from './erp/Management.jsx';
 import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDesk } from './erp/Frontline.jsx';
@@ -2027,7 +2027,7 @@ export default function App() {
   return (
     <ERPContext.Provider value={erpCtx}>
     <div className="app-shell">
-      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS}</style>
+      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + THEME_CSS}</style>
 
       {/* SIDEBAR */}
       <aside className="sidebar">
@@ -2060,15 +2060,14 @@ export default function App() {
         </div>
 
         <div className="sidebar-foot">
-          <div style={{ fontSize: 12, color: '#8EA3C0', marginBottom: 10 }}>
-            লগইন: <strong style={{ color: '#fff' }}>{currentUser.name}</strong>
+          <div className="x-user">
+            <span className="x-user-av">{currentUser.name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()}</span>
+            <span className="x-user-txt"><b>{currentUser.name}</b><small>{currentUser.isBoss ? '👑 সব প্যানেলের অ্যাক্সেস' : `@${currentUser.username}`}</small></span>
           </div>
-          <button className="btn btn-ghost btn-block" style={{ marginBottom: 8, color: '#C9D6EA', borderColor: 'rgba(255,255,255,.18)', background: 'transparent' }} onClick={() => { setPwMsg(''); setPwOpen(true); }}>
-            <Lock size={15} /> পাসওয়ার্ড বদলান
-          </button>
-          <button className="btn btn-danger btn-block" onClick={handleLogout}>
-            <LogOut size={15} /> লগআউট
-          </button>
+          <div className="x-user-actions">
+            <button type="button" onClick={() => { setPwMsg(''); setPwOpen(true); }}><Lock size={14} /> পাসওয়ার্ড</button>
+            <button type="button" className="out" onClick={handleLogout}><LogOut size={14} /> লগআউট</button>
+          </div>
         </div>
       </aside>
 

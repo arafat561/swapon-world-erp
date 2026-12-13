@@ -78,6 +78,91 @@ export const downloadCsv = (filename, header, rows) => {
 // =========================================================================
 // EXTRA CSS (appended after the main ENTERPRISE_CSS)
 // =========================================================================
+export const THEME_CSS = `
+  /* ===== Theme 2.0 — layered depth (Polaris-style), glass topbar, refined navigation ===== */
+  :root {
+    --bg: #F2F5FA;
+    --border: #E4E9F1;
+    --primary: #2563EB; --primary-hover: #1D4ED8; --primary-soft: #EBF1FF;
+    --radius: 16px;
+    --shadow: 0 0 0 1px rgba(15,23,42,.035), 0 1px 2px rgba(15,23,42,.05), 0 10px 28px -16px rgba(15,23,42,.18);
+    --shadow-lg: 0 0 0 1px rgba(15,23,42,.04), 0 2px 6px rgba(15,23,42,.06), 0 28px 56px -28px rgba(15,23,42,.35);
+    --bevel: inset 0 1px 0 rgba(255,255,255,.85);
+  }
+  html, body, #root { background: radial-gradient(1200px 500px at 85% -120px, rgba(37,99,235,.09), transparent 60%), radial-gradient(900px 420px at -10% 0%, rgba(16,185,129,.06), transparent 60%), var(--bg) !important; background-attachment: fixed !important; }
+  html, body, #root { overflow-x: clip !important; } /* hidden would stop the sidebar from staying in place */
+  .card, .x-kpi, .x-mini-tabs, .page-header { box-shadow: var(--shadow), var(--bevel); border-color: var(--border); }
+  .card:hover { box-shadow: var(--shadow-lg), var(--bevel); }
+  .card-title { font-size: 15.5px; letter-spacing: -.005em; }
+
+  /* sidebar */
+  .sidebar { width: 262px; background: linear-gradient(180deg, #0A1830 0%, #0C1E3D 55%, #0A1730 100%); box-shadow: inset -1px 0 0 rgba(255,255,255,.05); }
+  .sidebar-brand { padding: 20px 18px; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .nav-group-label { color: #6F86A8; font-size: 10px; letter-spacing: .12em; padding: 16px 12px 6px; }
+  .nav-item { position: relative; padding: 9px 12px; border-radius: 11px; color: #B8C6DB; font-weight: 600; font-size: 13px; transition: background .18s, color .18s, transform .18s; }
+  .nav-item svg { opacity: .85; }
+  .nav-item:hover { background: rgba(255,255,255,.06); color: #fff; transform: translateX(2px); }
+  .nav-item.active { background: linear-gradient(90deg, rgba(59,130,246,.32), rgba(59,130,246,.08)); color: #fff; box-shadow: inset 0 0 0 1px rgba(96,165,250,.28); }
+  .nav-item.active::before { content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: linear-gradient(180deg, #60A5FA, #2563EB); box-shadow: 0 0 12px rgba(96,165,250,.9); }
+  .nav-item.active svg { opacity: 1; color: #93C5FD; }
+  .nav-item.locked { color: #4F6485; }
+  .sidebar-scroll::-webkit-scrollbar { width: 6px; } .sidebar-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 6px; }
+  .sidebar-foot { background: rgba(0,0,0,.18); border-top: 1px solid rgba(255,255,255,.06); padding: 14px; }
+  .x-user { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.07); margin-bottom: 10px; }
+  .x-user-av { width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; color: #fff; background: linear-gradient(135deg, #3B82F6, #8B5CF6); box-shadow: 0 6px 14px -6px rgba(99,102,241,.9); font-family: var(--font-num); }
+  .x-user-txt { min-width: 0; display: flex; flex-direction: column; }
+  .x-user-txt b { color: #fff; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .x-user-txt small { color: #8EA3C0; font-size: 11px; }
+  .x-user-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .x-user-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,.12); background: transparent; color: #C9D6EA; font-weight: 700; font-size: 12px; cursor: pointer; font-family: inherit; transition: background .15s, color .15s; }
+  .x-user-actions button:hover { background: rgba(255,255,255,.08); color: #fff; }
+  .x-user-actions button.out { border-color: rgba(248,113,113,.35); color: #FCA5A5; }
+  .x-user-actions button.out:hover { background: #DC2626; color: #fff; border-color: #DC2626; }
+
+  /* glass topbar */
+  .topbar { background: rgba(255,255,255,.72); backdrop-filter: saturate(170%) blur(14px); -webkit-backdrop-filter: saturate(170%) blur(14px); border-bottom: 1px solid rgba(15,23,42,.07); padding: 12px 28px; }
+  .crumbs strong { font-size: 14px; }
+
+  /* buttons & inputs */
+  .btn { border-radius: 11px; }
+  .btn-primary { background: linear-gradient(180deg, #3B82F6, #2563EB); box-shadow: 0 1px 0 rgba(255,255,255,.25) inset, 0 6px 14px -8px rgba(37,99,235,.9); }
+  .btn-primary:hover { background: linear-gradient(180deg, #2563EB, #1D4ED8); box-shadow: 0 1px 0 rgba(255,255,255,.2) inset, 0 10px 20px -10px rgba(37,99,235,1); }
+  .btn-ghost { background: #fff; border-color: #DCE3EC; box-shadow: 0 1px 2px rgba(15,23,42,.05); }
+  .btn-ghost:hover { background: #F7F9FC; border-color: #C9D3E0; }
+  .btn-dark { background: linear-gradient(180deg, #1B2B48, #0B1F3A); }
+  .input { background: #fff; border-color: #D9E1EB; border-radius: 11px; transition: border-color .15s, box-shadow .15s; }
+  .input:hover { border-color: #C3CEDC; }
+  .input:focus { border-color: #3B82F6; box-shadow: 0 0 0 4px rgba(59,130,246,.15); }
+
+  /* tables */
+  .table-wrap { border-radius: 14px; border-color: var(--border); background: #fff; }
+  .erp-table thead th { background: #F7F9FC; color: #64748B; font-size: 11px; letter-spacing: .07em; border-bottom: 1px solid var(--border); padding: 12px 14px; }
+  .erp-table tbody tr { transition: background .12s; }
+  .erp-table tbody tr:nth-child(even) { background: transparent; }
+  .erp-table tbody tr:hover { background: #F4F8FF; }
+  .erp-table tbody td { border-bottom-color: #EEF2F7; padding: 11px 14px; }
+
+  /* hero (boss dashboard) */
+  .hero { background: radial-gradient(600px 300px at 90% -40%, rgba(96,165,250,.55), transparent 60%), radial-gradient(500px 260px at 10% 130%, rgba(139,92,246,.45), transparent 60%), linear-gradient(125deg, #0A1830 0%, #13305E 60%, #1D4ED8 130%); border-radius: 22px; padding: 30px 32px; box-shadow: 0 30px 60px -30px rgba(10,24,48,.8); }
+  .hero::after { content: ''; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px); background-size: 28px 28px; mask-image: linear-gradient(90deg, transparent, #000 60%); pointer-events: none; }
+  .hero > * { position: relative; z-index: 1; }
+  .hero-chip { background: rgba(255,255,255,.09); border-color: rgba(255,255,255,.16); backdrop-filter: blur(8px); border-radius: 16px; transition: transform .2s, background .2s; }
+  .hero-chip:hover { transform: translateY(-2px); background: rgba(255,255,255,.14); }
+
+  /* KPI spark */
+  .x-kpi-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; min-width: 0; }
+  .x-spark { flex-shrink: 0; margin-bottom: 2px; }
+  .x-spark-line { stroke-dasharray: 400; stroke-dashoffset: 400; animation: x-draw 1.2s .2s ease forwards; }
+  @keyframes x-draw { to { stroke-dashoffset: 0; } }
+
+  /* tabs, badges, misc polish */
+  .x-mini-tabs { background: rgba(255,255,255,.85); backdrop-filter: blur(8px); }
+  .badge { border-radius: 999px; }
+  .x-empty { border-radius: 14px; }
+  ::selection { background: rgba(37,99,235,.18); }
+  @media (prefers-reduced-motion: reduce) { .x-spark-line { animation: none; stroke-dashoffset: 0; } .nav-item:hover { transform: none; } }
+`;
+
 export const EXTRA_CSS = `
   .x-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 20px; }
   .x-grid-3 > .card { margin-top: 0 !important; }
@@ -395,7 +480,25 @@ const PageHeadInner = ({ icon: Icon, title, sub, right }) => (
 );
 
 const TONE = { blue: '#1D4ED8', green: '#15803D', amber: '#D97706', red: '#B91C1C', indigo: '#4338CA', purple: '#6D28D9', gray: '#64748B', teal: '#0F766E' };
-export const Kpi = ({ label, value, sub, tone = 'blue', icon: Icon, onClick, hint }) => (
+// Tiny 7-day trend line for KPI cards
+export const Spark = ({ data = [], color = '#2563EB', w = 84, h = 30 }) => {
+  if (!data || data.length < 2) return null;
+  const max = Math.max(...data), min = Math.min(...data);
+  const span = max - min || 1;
+  const pts = data.map((v, i) => [(i / (data.length - 1)) * w, h - 3 - ((v - min) / span) * (h - 8)]);
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const id = 'sp' + Math.random().toString(36).slice(2, 8);
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="x-spark" aria-hidden="true">
+      <defs><linearGradient id={id} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity=".28" /><stop offset="100%" stopColor={color} stopOpacity="0" /></linearGradient></defs>
+      <path d={`${line} L${w},${h} L0,${h} Z`} fill={`url(#${id})`} />
+      <path d={line} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="x-spark-line" />
+      <circle cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r="3" fill="#fff" stroke={color} strokeWidth="2" />
+    </svg>
+  );
+};
+
+export const Kpi = ({ label, value, sub, tone = 'blue', icon: Icon, onClick, hint, spark }) => (
   <div className={`x-kpi ${onClick ? 'click' : ''}`} style={{ '--k': TONE[tone] || tone }} onClick={onClick}
     role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={onClick ? (e) => { if (e.key === 'Enter') onClick(); } : undefined}>
     <div className="x-kpi-top">
@@ -403,7 +506,10 @@ export const Kpi = ({ label, value, sub, tone = 'blue', icon: Icon, onClick, hin
       {onClick && <span className="hint">{hint || 'বিস্তারিত'} <ChevronRight size={12} /></span>}
     </div>
     <div className="l">{label}</div>
-    <div className="v" key={String(value)}>{value}</div>
+    <div className="x-kpi-row">
+      <div className="v" key={String(value)}>{value}</div>
+      {spark && <Spark data={spark} color={TONE[tone] || tone} />}
+    </div>
     {sub && <div className="s">{sub}</div>}
   </div>
 );

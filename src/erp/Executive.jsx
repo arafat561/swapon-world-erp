@@ -157,6 +157,7 @@ function LiveDashboard() {
   const sYest = salesSummary(sales.filter(s => s.date === shiftDate(workDate, -1)));
   const sMonth = salesSummary(sales.filter(s => (s.date || '').slice(0, 7) === workDate.slice(0, 7)));
   const salesTarget = num(getConfig('sales_target_daily', 300000));
+  const salesTrend = Array.from({ length: 7 }, (_, i) => salesSummary(sales.filter(s => s.date === shiftDate(workDate, i - 6))).amount);
   const platformRows = groupSum(sales.filter(s => s.date === workDate), 'platform', 'amount');
 
   // ---- tasks
@@ -230,8 +231,8 @@ function LiveDashboard() {
         <Kpi tone="amber" icon={Clock} label="লেট এসেছে" value={`${late} জন`} sub="ক্লিক করে নাম দেখুন" onClick={() => setAttModal('Late')} />
         <Kpi tone="red" icon={AlertTriangle} label="অনুপস্থিত" value={`${absent} জন`} sub={`ছুটি / অফ: ${offLeave} জন`} onClick={() => setAttModal('Absent')} />
         <Kpi tone="indigo" icon={Factory} label="ফ্যাক্টরি হাজিরা" value={`${facPresent} / ${facTotal}`} sub={`অনুপস্থিত ${facTotal - facPresent} জন • ${facRate}%`} onClick={() => setFacModal(true)} />
-        <Kpi tone="blue" icon={Package} label="আজকের প্রোডাকশন" value={`${fmtNum(dayPcs)} pcs`} sub={`টার্গেট ${fmtNum(dailyTarget)} • ${prodP}% • গতকাল ${fmtNum(yPcs)}`} onClick={() => go('factory')} />
-        <Kpi tone="teal" icon={TrendingUp} label="আজকের সেলস" value={money(sDay.amount)} sub={`গতকাল ${money(sYest.amount)} • ${sDay.orders} অর্ডার`} onClick={() => go('cc_coordinator')} />
+        <Kpi tone="blue" icon={Package} label="আজকের প্রোডাকশন" value={`${fmtNum(dayPcs)} pcs`} sub={`টার্গেট ${fmtNum(dailyTarget)} • ${prodP}% • গতকাল ${fmtNum(yPcs)}`} onClick={() => go('factory')} spark={trend.map(t => t.value)} />
+        <Kpi tone="teal" icon={TrendingUp} label="আজকের সেলস" value={money(sDay.amount)} sub={`গতকাল ${money(sYest.amount)} • ${sDay.orders} অর্ডার`} onClick={() => go('cc_coordinator')} spark={salesTrend} />
         <Kpi tone="purple" icon={ClipboardList} label="কাজের অগ্রগতি" value={`${doneTasks} / ${dayTasks.length}`} sub={`ডেডলাইন পার: ${overdue.length} টি`} />
         <Kpi tone="gray" icon={DoorOpen} label="এখন অফিসের বাইরে" value={`${outNow.length} জন`} sub={`আজ ভিজিটর ${visitors.length} জন`} onClick={() => go('reception')} />
       </div>
