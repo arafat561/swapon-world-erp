@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { Bell, Send } from 'lucide-react';
-import { ERPContext, EXTRA_CSS, SafeArea, Modal, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
+import { ERPContext, EXTRA_CSS, SafeArea, Modal, CommandPalette, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
 import Executive from './erp/Executive.jsx';
 import { GeneralManager, HeadOfOperation, AdminExtras } from './erp/Management.jsx';
 import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDesk } from './erp/Frontline.jsx';
@@ -74,6 +74,7 @@ const hashPw = async (username, pw) => {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 };
 const SESSION_KEY = 'swerp_session';
+const nowHMStr = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const SESSION_HOURS = 12;
 
 const USERS = [
@@ -1060,38 +1061,112 @@ export default function App() {
   // NOTIFICATIONS — tasks sent to my department by someone else
   // =========================================================================
   const [bellOpen, setBellOpen] = useState(false);
-  const [seenIds, setSeenIds] = useState([]);
+  const [bellTab, setBellTab] = useState('in');
+  const [seenLocal, setSeenLocal] = useState([]);
+  const [alertList, setAlertList] = useState([]);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const knownIncoming = useRef(null);
+  const knownDone = useRef(null);
   useEffect(() => {
     if (!currentUser) return;
-    try { setSeenIds(JSON.parse(localStorage.getItem(`swerp_seen_${currentUser.id}`) || '[]')); } catch (e) { setSeenIds([]); }
+    try { setSeenLocal(JSON.parse(localStorage.getItem(`swerp_seen_${currentUser.id}`) || '[]')); } catch (e) { setSeenLocal([]); }
     knownIncoming.current = null;
-    const iv = setInterval(() => fetchAllData(true), 45000);
-    return () => clearInterval(iv);
+    knownDone.current = null;
+    const iv = setInterval(() => { if (!document.hidden) fetchAllData(true); }, 20000);
+    const onVis = () => { if (!document.hidden) fetchAllData(true); };
+    document.addEventListener('visibilitychange', onVis);
+    const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(p => !p); } };
+    window.addEventListener('keydown', onKey);
+    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('keydown', onKey); };
     // eslint-disable-next-line
   }, [currentUser]);
+
+  // Seen receipts are stored in the database (task_seen), so the sender can see "দেখেছে"
+  const seenMap = useMemo(() => {
+    const m = {};
+    (recordsByCol.task_seen || []).forEach(r => { if (!m[r.taskId]) m[r.taskId] = {}; m[r.taskId][r.by] = r.at; });
+    return m;
+  }, [recordsByCol]);
+  const seenIds = useMemo(() => {
+    if (!currentUser) return [];
+    const fromDb = Object.keys(seenMap).filter(k => seenMap[k][currentUser.id]).map(Number);
+    return [...new Set([...seenLocal, ...fromDb])];
+  }, [seenLocal, seenMap, currentUser]);
   const incoming = currentUser
     ? tasks.filter(t => !isRecordRole(t.role) && t.role === currentUser.id && /\[FROM:/.test(t.title || '')).map(parseTask)
       .filter(t => t.from !== currentUser.id).sort((a, b) => b.id - a.id)
     : [];
   const unseen = incoming.filter(t => !seenIds.includes(t.id));
+  // Updates for the sender: tasks I sent that are now done
+  const doneKey = (id) => -id; // stored as negative ids in the same "seen" list
+  const updates = currentUser
+    ? tasks.filter(t => !isRecordRole(t.role) && /\[FROM:/.test(t.title || '')).map(parseTask)
+      .filter(t => t.from === currentUser.id && t.role !== currentUser.id && isDoneStatus(t.status)).sort((a, b) => b.id - a.id)
+    : [];
+  const unseenUpdates = updates.filter(t => !seenLocal.includes(doneKey(t.id)));
+  const bellCount = unseen.length + unseenUpdates.length;
+
+  const playChime = () => {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new Ctx();
+      [[880, 0], [1320, 0.16]].forEach(([f, at]) => {
+        const o = ctx.createOscillator(); const g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + at);
+        g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.45);
+        o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + 0.5);
+      });
+    } catch (e) { /* sound is optional */ }
+  };
+
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || !tasks.length) return;
     const ids = incoming.map(t => t.id);
     if (knownIncoming.current) {
       const fresh = incoming.filter(t => !knownIncoming.current.includes(t.id));
       if (fresh.length) {
-        notify(`🔔 নতুন কাজ এসেছে: ${fresh[0].text.slice(0, 60)}`, 'ok');
+        setAlertList(fresh);
+        playChime();
         try { if (window.Notification && Notification.permission === 'granted') new Notification("Swapon's World ERP — নতুন কাজ", { body: fresh[0].text }); } catch (e) { /* ignore */ }
       }
+    } else if (unseen.length) {
+      setAlertList(unseen); // show pending tasks right after login
     }
-    if (tasks.length) knownIncoming.current = ids;
+    knownIncoming.current = ids;
+    const doneIds = updates.map(t => t.id);
+    if (knownDone.current) {
+      const freshDone = updates.filter(t => !knownDone.current.includes(t.id));
+      if (freshDone.length) { notify(`✅ ${USERS.find(u => u.id === freshDone[0].role)?.name || ''} কাজ সম্পন্ন করেছে: ${freshDone[0].text.slice(0, 50)}`, 'ok'); playChime(); }
+    }
+    knownDone.current = doneIds;
     // eslint-disable-next-line
   }, [tasks, currentUser]);
-  const markAllSeen = () => {
-    const ids = [...new Set([...seenIds, ...incoming.map(t => t.id)])];
-    setSeenIds(ids);
-    localStorage.setItem(`swerp_seen_${currentUser.id}`, JSON.stringify(ids));
+
+  useEffect(() => {
+    document.title = bellCount ? `(${bellCount}) Swapon's World ERP` : "Swapon's World ERP";
+  }, [bellCount]);
+
+  const markSeen = async (ids) => {
+    if (!currentUser || !ids.length) return;
+    const next = [...new Set([...seenLocal, ...ids])];
+    setSeenLocal(next);
+    localStorage.setItem(`swerp_seen_${currentUser.id}`, JSON.stringify(next));
+    const at = new Date().toISOString();
+    const rows = ids.filter(id => id > 0 && !(seenMap[id] && seenMap[id][currentUser.id]))
+      .map(id => ({ role: 'rec:task_seen', title: JSON.stringify({ taskId: id, by: currentUser.id, at }), time: nowHMStr(), status: 'rec' }));
+    if (rows.length) {
+      const { data } = await supabase.from('tasks').insert(rows).select();
+      if (data) setTasks(prev => [...data, ...prev]);
+    }
+  };
+  const markAllSeen = () => markSeen([...incoming.map(t => t.id), ...updates.map(t => doneKey(t.id))]);
+  const openTaskFromAlert = (list) => {
+    markSeen(list.map(t => t.id));
+    setAlertList([]);
+    setBellOpen(false);
+    setActiveDeptId(currentUser.id);
   };
 
   // =========================================================================
@@ -1928,7 +2003,7 @@ export default function App() {
 
   const workDate = selectedHistoryDate || todayStr;
   const erpCtx = {
-    currentUser: { ...currentUser, isBoss }, USERS, workDate, todayStr, go: setActiveDeptId,
+    currentUser: { ...currentUser, isBoss }, USERS, seenMap, workDate, todayStr, go: setActiveDeptId,
     tasks: regularTasks, getRecords, addRecord, updateRecord, deleteRecord, getConfig, setConfig,
     att: { staff: [...headOfficeRoster, ...afternoonRoster], factory: factoryAttRoster, saved: attendanceSaved },
     attendanceSheets: tasks.filter(t => t.role === 'attendance_sheet').map(t => {
@@ -2023,34 +2098,57 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             {currentUser.id === 'dashboard' && <span className="badge blue" style={{ padding: '6px 14px' }}>👑 Boss Access — সব প্যানেল আনলকড</span>}
             {canAssign && <AssignTaskButton label="কাজ দিন" />}
+            <button type="button" className="x-search-btn" onClick={() => setPaletteOpen(true)} title="যেকোনো ডিপার্টমেন্টে দ্রুত যান">
+              <Search size={14} /> <span>দ্রুত খুঁজুন</span> <kbd>Ctrl K</kbd>
+            </button>
             <div className="x-bell">
-              <button className="btn btn-ghost" title="নোটিফিকেশন" onClick={() => {
+              <button className={`btn btn-ghost x-bell-btn ${bellCount ? 'ring' : ''}`} title="নোটিফিকেশন" onClick={() => {
                 setBellOpen(!bellOpen);
+                if (unseen.length) setBellTab('in'); else if (unseenUpdates.length) setBellTab('up');
                 try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* ignore */ }
               }}>
-                <Bell size={16} />
+                <Bell size={17} />
               </button>
-              {unseen.length > 0 && <span className="dot">{unseen.length}</span>}
+              {bellCount > 0 && <span className="dot">{bellCount > 99 ? '99+' : bellCount}</span>}
               {bellOpen && (
-                <div className="x-drop">
-                  <div className="x-drop-head">
-                    <span>🔔 আমার কাছে পাঠানো কাজ</span>
-                    {unseen.length > 0 && <button className="btn btn-ghost btn-sm" onClick={markAllSeen}>সব পড়া হয়েছে</button>}
-                  </div>
-                  <div style={{ maxHeight: 400, overflowY: 'auto' }}>
-                    {incoming.length === 0 ? <div className="x-empty" style={{ margin: 12 }}>এখনও কেউ কাজ পাঠায়নি</div> : incoming.slice(0, 20).map(t => (
-                      <div key={t.id} className={`x-note ${seenIds.includes(t.id) ? '' : 'new'}`} onClick={() => { setActiveDeptId(currentUser.id); setBellOpen(false); markAllSeen(); }}>
-                        <div style={{ display: 'flex', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
-                          <span className="badge indigo">{USERS.find(u => u.id === t.from)?.name || t.from}</span>
-                          {t.prio && <span className={`badge ${t.prio === 'Urgent' ? 'red' : t.prio === 'High' ? 'amber' : 'green'}`}>{t.prio}</span>}
-                          <span className={`badge ${isDoneStatus(t.status) ? 'green' : 'gray'}`}>{t.status}</span>
+                <>
+                  <div className="x-drop-veil" onClick={() => setBellOpen(false)} />
+                  <div className="x-drop">
+                    <div className="x-drop-head">
+                      <span>🔔 নোটিফিকেশন</span>
+                      {bellCount > 0 && <button className="btn btn-ghost btn-sm" onClick={markAllSeen}>সব পড়া হয়েছে</button>}
+                    </div>
+                    <div className="x-drop-tabs">
+                      <button type="button" className={bellTab === 'in' ? 'on' : ''} onClick={() => setBellTab('in')}>আমার কাছে আসা কাজ {unseen.length > 0 && <b>{unseen.length}</b>}</button>
+                      <button type="button" className={bellTab === 'up' ? 'on' : ''} onClick={() => setBellTab('up')}>আমার পাঠানো কাজের আপডেট {unseenUpdates.length > 0 && <b>{unseenUpdates.length}</b>}</button>
+                    </div>
+                    <div style={{ maxHeight: 420, overflowY: 'auto' }}>
+                      {bellTab === 'in' && (incoming.length === 0 ? <div className="x-empty" style={{ margin: 12 }}>এখনও কেউ কাজ পাঠায়নি</div> : incoming.slice(0, 25).map(t => (
+                        <div key={t.id} className={`x-note ${seenIds.includes(t.id) ? '' : 'new'}`} onClick={() => openTaskFromAlert([t])}>
+                          <div style={{ display: 'flex', gap: 6, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                            {!seenIds.includes(t.id) && <span className="x-live-dot" />}
+                            <span className="badge indigo">{USERS.find(u => u.id === t.from)?.name || t.from}</span>
+                            {t.prio && <span className={`badge ${t.prio === 'Urgent' ? 'red' : t.prio === 'High' ? 'amber' : 'green'}`}>{t.prio}</span>}
+                            <span className={`badge ${isDoneStatus(t.status) ? 'green' : 'gray'}`}>{t.status}</span>
+                          </div>
+                          <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-strong)' }}>{t.text}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{t.date} {t.time}{t.due ? ` • ডেডলাইন ${t.due}` : ''}{t.to ? ` • ${t.to}` : ''}</div>
                         </div>
-                        <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-strong)' }}>{t.text}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{t.date} {t.time}{t.due ? ` • ডেডলাইন ${t.due}` : ''}{t.to ? ` • ${t.to}` : ''}</div>
-                      </div>
-                    ))}
+                      )))}
+                      {bellTab === 'up' && (updates.length === 0 ? <div className="x-empty" style={{ margin: 12 }}>আপনার পাঠানো কোনো কাজ এখনও সম্পন্ন হয়নি</div> : updates.slice(0, 25).map(t => (
+                        <div key={t.id} className={`x-note ${seenLocal.includes(doneKey(t.id)) ? '' : 'new'}`} onClick={() => markSeen([doneKey(t.id)])}>
+                          <div style={{ display: 'flex', gap: 6, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <span className="badge green">✅ সম্পন্ন</span>
+                            <span className="badge blue">{USERS.find(u => u.id === t.role)?.name || t.role}</span>
+                            {t.to && <span className="badge gray">👤 {t.to}</span>}
+                          </div>
+                          <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-strong)' }}>{t.text}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>পাঠানো: {t.date} {t.time}</div>
+                        </div>
+                      )))}
+                    </div>
                   </div>
-                </div>
+                </>
               )}
             </div>
             <button className="btn btn-ghost" onClick={() => fetchAllData()}>
@@ -2993,6 +3091,39 @@ export default function App() {
       )}
 
       {notice && <div className={`toast ${notice.type}`}>{notice.text}</div>}
+      {currentUser && alertList.length > 0 && (
+        <div className="x-alert-bg">
+          <div className="x-alert">
+            <div className="x-alert-icon"><Bell size={26} /></div>
+            <div className="x-alert-title">{alertList.length > 1 ? `আপনার কাছে ${alertList.length}টি নতুন কাজ এসেছে` : 'আপনার কাছে নতুন কাজ এসেছে'}</div>
+            <div className="x-alert-list">
+              {alertList.slice(0, 4).map(t => (
+                <div key={t.id} className="x-alert-item">
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                    <span className="badge indigo">প্রেরক: {USERS.find(u => u.id === t.from)?.name || t.from}</span>
+                    {t.prio && <span className={`badge ${t.prio === 'Urgent' ? 'red' : t.prio === 'High' ? 'amber' : 'green'}`}>{t.prio}</span>}
+                    {t.due && <span className="badge gray">⏰ {t.due}</span>}
+                    {t.to && <span className="badge gray">👤 {t.to}</span>}
+                  </div>
+                  <div style={{ fontWeight: 700, color: 'var(--text-strong)' }}>{t.text}</div>
+                </div>
+              ))}
+              {alertList.length > 4 && <div className="card-sub" style={{ textAlign: 'center' }}>আরও {alertList.length - 4}টি কাজ…</div>}
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary" onClick={() => openTaskFromAlert(alertList)}>✓ দেখেছি — কাজটা খুলুন</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setAlertList([])}>পরে দেখবো</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {currentUser && paletteOpen && (
+        <CommandPalette
+          items={USERS.filter(u => u.id !== 'orders' && (currentUser.id === 'dashboard' || u.id === currentUser.id))}
+          onPick={(id) => { setActiveDeptId(id); setPaletteOpen(false); }}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
     </div>
     </ERPContext.Provider>
   );

@@ -105,6 +105,44 @@ export const EXTRA_CSS = `
   .x-chip.on { background: var(--navy); color: #fff; border-color: var(--navy); }
   .x-chip b { font-family: var(--font-num); }
   .x-bell { position: relative; }
+  .x-bell-btn.ring { background: #FFF1F1; border-color: #FCA5A5; color: #B91C1C; }
+  .x-bell-btn.ring svg { animation: x-ring 2.4s ease-in-out infinite; transform-origin: 50% 2px; }
+  @keyframes x-ring { 0%, 55%, 100% { transform: rotate(0); } 5% { transform: rotate(18deg); } 10% { transform: rotate(-16deg); } 15% { transform: rotate(13deg); } 20% { transform: rotate(-10deg); } 25% { transform: rotate(6deg); } 30% { transform: rotate(-3deg); } }
+  .x-bell .dot { animation: x-pop .5s cubic-bezier(.3,1.6,.6,1) both; }
+  .x-bell .dot::after { content: ''; position: absolute; inset: -2px; border-radius: 999px; border: 2px solid #E11D24; animation: x-pulse 1.6s ease-out infinite; }
+  @keyframes x-pop { from { transform: scale(0); } to { transform: scale(1); } }
+  @keyframes x-pulse { from { transform: scale(1); opacity: .9; } to { transform: scale(2.1); opacity: 0; } }
+  .x-drop-veil { position: fixed; inset: 0; z-index: 89; }
+  .x-drop-tabs { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: #F8FAFC; }
+  .x-drop-tabs button { flex: 1; border: 0; background: transparent; padding: 7px 8px; border-radius: 8px; font-size: 12px; font-weight: 700; color: var(--muted); cursor: pointer; font-family: inherit; }
+  .x-drop-tabs button.on { background: #fff; color: var(--text-strong); box-shadow: 0 1px 3px rgba(15,23,42,.12); }
+  .x-drop-tabs b { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 999px; background: #E11D24; color: #fff; font-size: 10.5px; font-family: var(--font-num); }
+  .x-live-dot { width: 8px; height: 8px; border-radius: 50%; background: #E11D24; box-shadow: 0 0 0 3px rgba(225,29,36,.18); }
+  .x-alert-bg { position: fixed; inset: 0; z-index: 300; background: rgba(15,23,42,.45); backdrop-filter: blur(3px); display: flex; align-items: flex-start; justify-content: center; padding: 9vh 16px 16px; animation: x-fade .2s ease both; }
+  .x-alert { width: 100%; max-width: 520px; background: #fff; border-radius: 20px; padding: 28px 26px 22px; box-shadow: 0 40px 80px -24px rgba(15,23,42,.55); text-align: center; animation: x-drop-in .45s cubic-bezier(.2,1.4,.5,1) both; }
+  .x-alert-icon { width: 62px; height: 62px; margin: 0 auto 12px; border-radius: 18px; display: flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, #EF4444, #B91C1C); box-shadow: 0 12px 24px -10px rgba(185,28,28,.7); }
+  .x-alert-icon svg { animation: x-ring 1.6s ease-in-out infinite; transform-origin: 50% 2px; }
+  .x-alert-title { font-size: 19px; font-weight: 800; color: var(--text-strong); margin-bottom: 14px; }
+  .x-alert-list { display: grid; gap: 8px; margin-bottom: 18px; text-align: left; max-height: 46vh; overflow-y: auto; }
+  .x-alert-item { padding: 12px 14px; border-radius: 12px; background: #F8FAFC; border: 1px solid var(--border); }
+  @keyframes x-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes x-drop-in { from { opacity: 0; transform: translateY(-24px) scale(.96); } to { opacity: 1; transform: none; } }
+  .x-search-btn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: #F8FAFC; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; }
+  .x-search-btn:hover { background: #fff; color: var(--text-strong); }
+  .x-search-btn kbd, .x-pal kbd { font-family: var(--font-num); font-size: 10.5px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border-strong); background: #fff; color: var(--muted); }
+  .x-pal-bg { position: fixed; inset: 0; z-index: 310; background: rgba(15,23,42,.4); display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px; animation: x-fade .15s ease both; }
+  .x-pal { width: 100%; max-width: 560px; background: #fff; border-radius: 16px; overflow: hidden; box-shadow: 0 40px 80px -24px rgba(15,23,42,.55); animation: x-drop-in .3s ease both; }
+  .x-pal input { width: 100%; border: 0; border-bottom: 1px solid var(--border); padding: 16px 18px; font-size: 15px; outline: none; font-family: inherit; }
+  .x-pal-list { max-height: 50vh; overflow-y: auto; padding: 6px; }
+  .x-pal-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; background: transparent; border-radius: 10px; cursor: pointer; text-align: left; font-family: inherit; }
+  .x-pal-item.on { background: #EEF4FF; }
+  .x-pal-item .ic { width: 34px; height: 34px; border-radius: 10px; background: var(--navy); color: #fff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .x-pal-foot { padding: 8px 14px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--muted); display: flex; gap: 14px; }
+  .x-seen { font-size: 11px; font-weight: 700; margin-top: 4px; }
+  .x-seen.yes { color: #1D4ED8; }
+  .x-seen.no { color: var(--muted); }
+  @media (max-width: 760px) { .x-search-btn span, .x-search-btn kbd { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .x-bell-btn.ring svg, .x-alert-icon svg, .x-bell .dot::after { animation: none; } }
   .x-bell .dot { position: absolute; top: -6px; right: -6px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; background: #E11D24; color: #fff; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; font-family: var(--font-num); }
   .x-drop { position: absolute; right: 0; top: 46px; width: 380px; max-width: 92vw; background: #fff; border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 24px 50px -16px rgba(15,23,42,.35); z-index: 90; overflow: hidden; }
   .x-drop-head { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; font-weight: 800; font-size: 13.5px; }
@@ -186,6 +224,44 @@ export class SafeArea extends React.Component {
     }
     return this.props.children;
   }
+}
+
+// Ctrl+K quick switcher
+export function CommandPalette({ items, onPick, onClose }) {
+  const [q, setQ] = useState('');
+  const [idx, setIdx] = useState(0);
+  const needle = q.trim().toLowerCase();
+  const rank = (u) => (`${u.name} ${u.username}`.toLowerCase().includes(needle) ? 0 : 1);
+  const list = items.filter(u => `${u.name} ${u.title} ${u.username}`.toLowerCase().includes(needle)).sort((a, b) => rank(a) - rank(b));
+  const cur = Math.min(idx, Math.max(0, list.length - 1));
+  const onKey = (e) => {
+    if (e.key === 'Escape') onClose();
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setIdx(Math.min(cur + 1, list.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setIdx(Math.max(cur - 1, 0)); }
+    else if (e.key === 'Enter' && list[cur]) onPick(list[cur].id);
+  };
+  return (
+    <div className="x-pal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="x-pal">
+        <input autoFocus placeholder="ডিপার্টমেন্টের নাম লিখুন… (যেমন: factory, sales, accounts)" value={q} onChange={e => { setQ(e.target.value); setIdx(0); }} onKeyDown={onKey} />
+        <div className="x-pal-list">
+          {list.length === 0 ? <div className="x-empty" style={{ margin: 10 }}>কিছু পাওয়া যায়নি</div> : list.map((u, i) => {
+            const Icon = u.icon;
+            return (
+              <button key={u.id} type="button" className={`x-pal-item ${i === cur ? 'on' : ''}`} onMouseEnter={() => setIdx(i)} onClick={() => onPick(u.id)}>
+                <span className="ic">{Icon ? <Icon size={16} /> : null}</span>
+                <span style={{ minWidth: 0 }}>
+                  <b style={{ display: 'block', fontSize: 13.5, color: 'var(--text-strong)' }}>{u.name}</b>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{u.title}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="x-pal-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> বাছুন</span><span><kbd>Enter</kbd> খুলুন</span><span><kbd>Esc</kbd> বন্ধ</span></div>
+      </div>
+    </div>
+  );
 }
 
 // =========================================================================
@@ -745,7 +821,7 @@ export function TaskNotes({ task, onClose }) {
 
 // Monitor of tasks across departments with follow-up
 export function TaskMonitor({ title = 'সকল ডিপার্টমেন্টের কাজ — মনিটর ও ফলো-আপ', onlyAssigned = false, onlyRole, sentBy, limitDate = true, showAssign = true }) {
-  const { tasks, USERS, workDate, getRecords, toggleTaskStatus, deleteTask, currentUser } = useERP();
+  const { tasks, USERS, workDate, getRecords, toggleTaskStatus, deleteTask, currentUser, seenMap = {} } = useERP();
   const [dept, setDept] = useState('ALL');
   const [st, setSt] = useState('OPEN');
   const [q, setQ] = useState('');
@@ -808,7 +884,15 @@ export function TaskMonitor({ title = 'সকল ডিপার্টমেন�
                       <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{t.date} • {t.time}</span>
                     </div>
                   </td>
-                  <td style={{ fontSize: 12.5 }}>{t.from ? (USERS.find(u => u.id === t.from)?.name || t.from) : <span style={{ color: 'var(--muted)' }}>নিজস্ব</span>}</td>
+                  <td style={{ fontSize: 12.5 }}>
+                    {t.from ? (USERS.find(u => u.id === t.from)?.name || t.from) : <span style={{ color: 'var(--muted)' }}>নিজস্ব</span>}
+                    {t.from && (() => {
+                      const at = seenMap[t.id] && seenMap[t.id][t.role];
+                      return at
+                        ? <div className="x-seen yes" title={new Date(at).toLocaleString('en-GB')}>✓✓ দেখেছে {new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                        : <div className="x-seen no">✓ এখনও দেখেনি</div>;
+                    })()}
+                  </td>
                   <td style={{ fontSize: 12.5, color: overdue ? 'var(--red)' : 'var(--muted)', fontWeight: overdue ? 800 : 600 }}>{t.due || '—'}{overdue ? ' ⚠' : ''}</td>
                   <td>
                     <select className="input" style={{ padding: '5px 8px', fontSize: 12, fontWeight: 600, width: 128 }} value={t.status} onChange={e => toggleTaskStatus(t, e.target.value)}>
