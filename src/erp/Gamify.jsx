@@ -18,11 +18,12 @@ const ENTRY_SOURCES = {
   cc_leader_evening: { label: 'ইভিনিং সেলস এন্ট্রি', count: (c, d) => c.getRecords('cc_sales').filter(r => r.date === d && r.shift === 'Evening').length },
   reception: { label: 'মুভমেন্ট / ভিজিটর এন্ট্রি', count: (c, d) => ['movement', 'visitor', 'parcel'].reduce((a, k) => a + c.getRecords(k).filter(r => r.date === d).length, 0) },
   senior_accounts: { label: 'আয়-ব্যয় / কুরিয়ার এন্ট্রি', count: (c, d) => ['acc_entry', 'courier', 'vendor_txn'].reduce((a, k) => a + c.getRecords(k).filter(r => r.date === d).length, 0) },
-  factory: { label: 'প্রোডাকশন এন্ট্রি', count: (c, d) => c.factoryList.map(parseProd).filter(r => r.date === d).length },
+  factory: { label: 'প্রোডাকশন / প্রসেস এন্ট্রি', count: (c, d) => c.factoryList.map(parseProd).filter(r => r.date === d).length + c.getRecords('fac_process').filter(r => r.date === d).length + c.getRecords('wh_send').filter(r => r.date === d).length },
+  warehouse: { label: 'রিসিভ / শপে পাঠানো এন্ট্রি', count: (c, d) => c.getRecords('wh_receive').filter(r => r.date === d).length + c.getRecords('wh_dispatch').filter(r => r.date === d).length },
   fabric_stock: { label: 'ফেব্রিক ক্রয় / ব্যবহার এন্ট্রি', count: (c, d) => c.getRecords('fabric_use').filter(r => r.date === d).length + c.getRecords('fabric_meta').filter(r => r.purchaseDate === d).length },
 };
 
-export const GAME_DEPTS = ['admin', 'manager', 'head_sales', 'marketing', 'creative_it', 'cc_coordinator', 'cc_leader_morning', 'cc_leader_evening', 'reception', 'factory', 'fabric_stock', 'senior_accounts'];
+export const GAME_DEPTS = ['admin', 'manager', 'head_sales', 'marketing', 'creative_it', 'cc_coordinator', 'cc_leader_morning', 'cc_leader_evening', 'reception', 'factory', 'fabric_stock', 'warehouse', 'senior_accounts'];
 
 export function dayScore(c, deptId, date, parsedTasks) {
   const today = localDateStr();

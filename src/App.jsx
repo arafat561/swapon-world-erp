@@ -8,6 +8,7 @@ import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDes
 import { FactoryManager, FabricStock } from './erp/Production.jsx';
 import SeniorAccounts from './erp/Accounts.jsx';
 import { TodayScore, GAME_CSS, GAME_DEPTS } from './erp/Gamify.jsx';
+import { WarehouseDesk, FACTORY2_CSS } from './erp/Factory2.jsx';
 
 // Departments allowed to send tasks to other departments
 const ASSIGNER_IDS = ['dashboard', 'manager', 'head_sales', 'creative_it', 'admin', 'cc_coordinator'];
@@ -16,7 +17,7 @@ import {
   Headphones, UserCheck, BellRing, Factory,
   Clock, Plus, LogOut, ShieldCheck, Lock, User, Trash2,
   RefreshCw, Search, Eye, EyeOff, AlertCircle,
-  Calculator, Layers, Video, PenTool, CheckCircle2, Activity,
+  Calculator, Layers, Warehouse, Video, PenTool, CheckCircle2, Activity,
   Calendar as CalendarIcon, ChevronLeft, ChevronRight, BarChart3,
   ClipboardList, Package, AlertTriangle, Crown, Check, X, Users, Save,
   ShoppingCart, Truck, Camera, ArrowRight, Film, MapPin, FileText,
@@ -93,6 +94,7 @@ const USERS = [
   { id: 'orders', username: 'orders', pwHash: '3924ca95f26ccd78db0e6632922352d45a327de8e398d3e88187dd568da71243', name: 'Order Management', title: 'অর্ডার, কুরিয়ার ও ডেলিভারি ট্র্যাকিং', icon: ShoppingCart, isBoss: false },
   { id: 'factory', username: 'factory', pwHash: 'c361effb0fbc11c950d3b8d528fd5cb09630e94e523a6ff70987e16b461d5c75', name: 'Factory Manager', title: "Swapon's World & Stone Rose Production", icon: Factory, isBoss: false },
   { id: 'fabric_stock', username: 'fabric', pwHash: '73d4fc8b77487466049eaf0bff31db6904eac20245ef3f41ad308648705a52ad', name: 'Fabric Stock Entry', title: 'Cloth Inventory, Cost & Shortage Ledger', icon: Layers, isBoss: false },
+  { id: 'warehouse', username: 'warehouse', pwHash: '9c53c011f1505ac6a7bd646b2cf45bf2e332354f6b3b2db3bbaa78fe03bd1ea6', name: 'Warehouse', title: 'Receive from Factory, Shop Dispatch & Stock', icon: Warehouse, isBoss: false },
 ];
 
 const DEPT_GROUPS = [
@@ -100,7 +102,7 @@ const DEPT_GROUPS = [
   { label: 'Administration & Management', ids: ['admin', 'manager'] },
   { label: 'Sales & Marketing', ids: ['head_sales', 'marketing', 'creative_it'] },
   { label: 'Customer Operations', ids: ['cc_coordinator', 'cc_leader_morning', 'cc_leader_evening', 'reception'] },
-  { label: 'Production & Inventory', ids: ['factory', 'fabric_stock'] },
+  { label: 'Production & Inventory', ids: ['factory', 'fabric_stock', 'warehouse'] },
   { label: 'Finance', ids: ['senior_accounts'] },
 ];
 
@@ -2027,7 +2029,7 @@ export default function App() {
   return (
     <ERPContext.Provider value={erpCtx}>
     <div className="app-shell">
-      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + THEME_CSS}</style>
+      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + FACTORY2_CSS + THEME_CSS}</style>
 
       {/* SIDEBAR */}
       <aside className="sidebar">
@@ -2847,6 +2849,7 @@ export default function App() {
               {activeDeptId === 'cc_leader_morning' && <CallCenterLeader shift="Morning" />}
               {activeDeptId === 'cc_leader_evening' && <CallCenterLeader shift="Evening" />}
               {activeDeptId === 'reception' && <ReceptionDesk />}
+              {activeDeptId === 'warehouse' && <WarehouseDesk />}
               </SafeArea>
             </>
           )}

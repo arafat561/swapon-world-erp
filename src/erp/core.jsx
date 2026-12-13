@@ -378,8 +378,9 @@ const GUIDES = {
   cc_leader_morning: ['প্রতি ঘণ্টার ফলো-আপ ধাপ সময়মতো ✓ করুন — দেরি হলে লাল দেখাবে', '"সেলস এন্ট্রি" ট্যাবে প্রতিজন এজেন্টের অর্ডার ও সেল লিখুন', 'শিফট শেষে সেলস রিপোর্ট চেক করুন'],
   cc_leader_evening: ['প্রতি ঘণ্টার ফলো-আপ ধাপ সময়মতো ✓ করুন — দেরি হলে লাল দেখাবে', '"সেলস এন্ট্রি" ট্যাবে প্রতিজন এজেন্টের অর্ডার ও সেল লিখুন', 'শিফট শেষে সেলস রিপোর্ট চেক করুন'],
   reception: ['কেউ বাইরে গেলে নাম ও কারণ দিয়ে "বের হলো" এন্ট্রি দিন', 'ফিরে এলে তালিকা থেকে "ফিরেছে" চাপুন — সময় নিজে হিসাব হবে', 'ভিজিটর ও পার্সেল নিজ নিজ ট্যাবে লিখুন'],
-  factory: ['"দৈনিক প্রোডাকশন এন্ট্রি" ট্যাবে ক্যাটাগরি, কোড ও পিস লিখুন', 'ক্যাটাগরিতে ক্লিক করলে কোড অনুযায়ী দিন/মাসের হিসাব দেখবেন', 'মাসিক টার্গেট ও CSV ট্যাব থেকে রিপোর্ট নামান'],
-  fabric_stock: ['নতুন কাপড় এলে "কাপড় যোগ করুন" দিয়ে এন্ট্রি দিন', 'কাপড় ব্যবহার হলে "ব্যবহার" এন্ট্রি দিন — স্টক নিজে কমে যাবে', 'লাল দাগের লটগুলো শেষের পথে — সময়মতো অর্ডার দিন'],
+  factory: ['সকালে "সেলাই / ফিনিশিং / প্রিন্ট" ট্যাবে আজকের টার্গেট দিন, দিন শেষে অর্জন লিখুন', 'তৈরি মাল "ওয়্যারহাউসে পাঠানো" ট্যাবে কোড ও পিস দিয়ে পাঠান — ওয়্যারহাউস রিসিভ করবে', 'বাইরে কাজ দিলে "বাইরে কন্ট্রাক্ট", কিছু কিনলে "পারচেস" ট্যাবে লিখুন'],
+  warehouse: ['"রিসিভ করুন" ট্যাবে ফ্যাক্টরির পাঠানো মাল গুনে কত পিস পেলেন লিখুন', 'শপে বা হেড অফিসে মাল গেলে "শপে পাঠানো" এন্ট্রি দিন — কে নিল ও রিমার্কস লিখুন', '"স্টক ও মিলানো" ট্যাবে দেখুন কোন কোডে গরমিল আছে'],
+  fabric_stock: ['নতুন কাপড় এলে "কাপড় যোগ করুন" দিয়ে এন্ট্রি দিন', 'কাপড় কাটিংয়ে দিলে "ব্যবহার" এন্ট্রিতে গজ, ওয়েস্টেজ, প্রোডাক্ট ও পিস লিখুন — স্টক নিজে কমবে', 'লাল দাগের লটগুলো শেষের পথে — সময়মতো অর্ডার দিন'],
 };
 export function DeptGuide({ deptId }) {
   const steps = GUIDES[deptId];
@@ -679,7 +680,7 @@ export const useList = (key, defaults) => {
 const fieldOptions = (f, getConfig) => (f.optionsKey ? getConfig(f.optionsKey, f.options || []) : f.options || []);
 
 export function RecordForm({ fields, initial, onSubmit, onCancel, submitLabel = 'সেভ করুন' }) {
-  const { getConfig } = useERP();
+  const { getConfig, setConfig } = useERP();
   const [form, setForm] = useState(initial);
   return (
     <form className="x-form" onSubmit={(e) => { e.preventDefault(); onSubmit(form); }}>
@@ -690,9 +691,16 @@ export function RecordForm({ fields, initial, onSubmit, onCancel, submitLabel = 
         if (f.type === 'select') {
           const opts = fieldOptions(f, getConfig);
           input = (
-            <select className="input" value={v} required={f.required} onChange={e => set(e.target.value)}>
-              {!f.required && <option value="">— নির্বাচন —</option>}
+            <select className="input" value={v} required={f.required} onChange={async e => {
+              if (e.target.value !== '__new__') { set(e.target.value); return; }
+              const nv = (window.prompt(`নতুন "${f.label}" লিখুন:`) || '').trim();
+              if (!nv) return;
+              if (!opts.includes(nv)) await setConfig(f.optionsKey, [...opts, nv]);
+              set(nv);
+            }}>
+              {(!f.required || !v) && <option value="">— নির্বাচন —</option>}
               {[...new Set([...opts, ...(v && !opts.includes(v) ? [v] : [])])].map(o => <option key={o} value={o}>{o}</option>)}
+              {f.optionsKey && <option value="__new__">➕ নতুন যোগ করুন…</option>}
             </select>
           );
         } else if (f.type === 'textarea') {

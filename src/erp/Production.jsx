@@ -10,6 +10,8 @@ import {
 import { SW_CATS, SR_CATS, STORE_ITEM_TYPES, FABRIC_CATEGORIES, FABRIC_UNITS } from './defs.js';
 import { parseProd, prodSum } from './metrics.js';
 import { ReportCenter } from './Reports.jsx';
+import { ProcessPlan, Subcontract, Purchases, WarehouseSend, FabricMonthReport, processSummary, FAC_PRODUCTS } from './Factory2.jsx';
+import { Scissors, Truck, ShoppingBag, Send } from 'lucide-react';
 import { FileText } from 'lucide-react';
 
 const BRANDS = [
@@ -343,8 +345,9 @@ function StoreSection() {
 export function FactoryManager() {
   const f = useFactory();
   const { prod, workDate, getConfig, att } = f;
-  const [tab, setTab] = useState('dash');
+  const [tab, setTab] = useState('process');
   const [editCats, setEditCats] = useState(null);
+  const procToday = processSummary(f.getRecords('fac_process').filter(r => r.date === workDate));
   const dayPcs = prodSum(prod.filter(p => p.date === workDate));
   const yPcs = prodSum(prod.filter(p => p.date === shiftDate(workDate, -1)));
   const monthPcs = prodSum(prod.filter(p => (p.date || '').slice(0, 7) === workDate.slice(0, 7)));
@@ -363,6 +366,7 @@ export function FactoryManager() {
       <NoticeBoard />
       <AssignedInbox role="factory" />
       <div className="x-kpis">
+        <Kpi tone="purple" icon={Scissors} label="আজকের প্রসেস টার্গেট" value={`${fmtNum(procToday.done)} / ${fmtNum(procToday.target)}`} sub={`সেলাই • ফিনিশিং • প্রিন্ট — ${procToday.pct}% অর্জন`} onClick={() => setTab('process')} />
         <Kpi tone="blue" icon={Package} label={`আজ উঠেছে (${workDate})`} value={`${fmtNum(dayPcs)} pcs`} sub={`টার্গেট ${fmtNum(target)} • ${pct(dayPcs, target)}% • গতকাল ${fmtNum(yPcs)}`} />
         <Kpi tone="indigo" icon={Factory} label="Swapon's World (আজ)" value={`${fmtNum(brandDay("Swapon's World"))} pcs`} />
         <Kpi tone="amber" icon={Factory} label="Stone Rose (আজ)" value={`${fmtNum(brandDay('Stone Rose'))} pcs`} />
@@ -377,12 +381,20 @@ export function FactoryManager() {
         <Progress value={pct(dayPcs, target)} />
       </Card>
       <MiniTabs value={tab} onChange={setTab} tabs={[
-        { id: 'dash', label: 'ক্যাটাগরি ড্যাশবোর্ড', icon: BarChart3 },
+        { id: 'process', label: 'সেলাই / ফিনিশিং / প্রিন্ট', icon: Scissors },
         { id: 'entry', label: 'দৈনিক প্রোডাকশন এন্ট্রি', icon: Plus },
+        { id: 'warehouse', label: 'ওয়্যারহাউসে পাঠানো', icon: Send },
+        { id: 'contract', label: 'বাইরে কন্ট্রাক্ট', icon: Truck },
+        { id: 'purchase', label: 'পারচেস', icon: ShoppingBag },
+        { id: 'dash', label: 'ক্যাটাগরি ও কোড', icon: BarChart3 },
         { id: 'month', label: 'মাসিক টার্গেট ও CSV', icon: Target },
         { id: 'store', label: 'স্টোর / স্টোরেজ', icon: Warehouse },
         { id: 'reports', label: 'রিপোর্ট', icon: FileText },
       ]} />
+      {tab === 'process' && <ProcessPlan />}
+      {tab === 'warehouse' && <WarehouseSend />}
+      {tab === 'contract' && <Subcontract />}
+      {tab === 'purchase' && <Purchases />}
       {tab === 'reports' && <ReportCenter only={['production', 'inventory']} />}
       {tab === 'dash' && (
         <>
@@ -455,7 +467,8 @@ export function FabricStock() {
   const [q, setQ] = useState('');
   const [catF, setCatF] = useState('All');
   const [stF, setStF] = useState('All');
-  const [use, setUse] = useState({ fabricId: '', qty: '', purpose: '', date: workDate });
+  const [use, setUse] = useState({ fabricId: '', qty: '', waste: '', product: '', pieces: '', purpose: '', date: workDate });
+  const productOpts = getConfig('fac_products', FAC_PRODUCTS);
 
   const metaAll = getRecords('fabric_meta');
   const metaOf = (id) => metaAll.find(m => m.fabricId === id);
@@ -505,7 +518,7 @@ export function FabricStock() {
       <AssignedInbox role="fabric_stock" />
       <div className="x-kpis">
         <Kpi tone="blue" icon={TrendingUp} label={`আজ এসেছে (${workDate})`} value={fmtNum(inToday.reduce((a, f) => a + num(f.total_quantity), 0))} sub={`${inToday.length} লট • ${money(inToday.reduce((a, f) => a + valOf(f), 0))}`} />
-        <Kpi tone="amber" icon={TrendingDown} label="আজ ব্যবহার" value={fmtNum(usedToday.reduce((a, u) => a + num(u.qty), 0))} sub={`${usedToday.length} এন্ট্রি`} onClick={() => setTab('use')} />
+        <Kpi tone="amber" icon={TrendingDown} label="আজ ব্যবহার" value={fmtNum(usedToday.reduce((a, u) => a + num(u.qty), 0))} sub={`${usedToday.length} এন্ট্রি • ওয়েস্ট ${fmtNum(usedToday.reduce((a, u) => a + num(u.waste), 0))} • ${fmtNum(usedToday.reduce((a, u) => a + num(u.pieces), 0))} পিস`} onClick={() => setTab('use')} />
         <Kpi tone="green" icon={Package} label="বর্তমান স্টক" value={fmtNum(totalQty - totalUsed)} sub={`মোট ক্রয় ${fmtNum(totalQty)} • ব্যবহার ${fmtNum(totalUsed)}`} />
         <Kpi tone="indigo" icon={Calculator} label="স্টকের মূল্য" value={money(remVal)} sub={`মোট ক্রয়মূল্য ${money(totalVal)}`} />
         <Kpi tone="red" icon={AlertTriangle} label="কম / শেষ স্টক" value={`${low.length} লট`} onClick={() => { setTab('stock'); setStF('কম স্টক'); }} />
@@ -514,7 +527,9 @@ export function FabricStock() {
         { id: 'stock', label: 'স্টক তালিকা', icon: Layers, count: fabricList.length },
         { id: 'use', label: 'ব্যবহার এন্ট্রি', icon: TrendingDown },
         { id: 'color', label: 'কাপড় ও কালার অনুযায়ী', icon: BarChart3 },
+        { id: 'report', label: 'মাসিক রিপোর্ট (ওয়েস্টেজ)', icon: FileText },
       ]} />
+      {tab === 'report' && <FabricMonthReport />}
       {tab === 'stock' && (
         <Card>
           <SectionHead icon={Layers} title="কাপড়ের স্টক ও হিসাব" sub={`${rows.length} টি লট`}
@@ -592,10 +607,10 @@ export function FabricStock() {
               e.preventDefault();
               const fab = fabricList.find(f => String(f.id) === String(use.fabricId));
               if (!fab || !num(use.qty)) return;
-              const ok = await updateFabric(fab.id, { used_quantity: num(fab.used_quantity) + num(use.qty) });
+              const ok = await updateFabric(fab.id, { used_quantity: num(fab.used_quantity) + num(use.qty) + num(use.waste) });
               if (ok) {
-                await addRecord('fabric_use', { date: use.date, fabricId: fab.id, fabric: label(fab), qty: num(use.qty), purpose: use.purpose });
-                setUse({ ...use, qty: '', purpose: '' });
+                await addRecord('fabric_use', { date: use.date, fabricId: fab.id, fabric: label(fab), qty: num(use.qty), waste: num(use.waste), product: use.product, pieces: num(use.pieces), purpose: use.purpose });
+                setUse({ ...use, qty: '', waste: '', pieces: '', purpose: '' });
                 notify('ব্যবহার এন্ট্রি সেভ হয়েছে ✓', 'ok');
               }
             }}>
@@ -606,8 +621,14 @@ export function FabricStock() {
                   {fabricList.filter(f => remOf(f) > 0).map(f => <option key={f.id} value={f.id}>{label(f)} — বাকি {fmtNum(remOf(f))} ({pDate(f)})</option>)}
                 </select>
               </label>
-              <label className="field"><span>পরিমাণ *</span><input className="input" type="number" step="any" required value={use.qty} onChange={e => setUse({ ...use, qty: e.target.value })} /></label>
-              <label className="field"><span>কী কাজে (প্রোডাক্ট / কোড)</span><input className="input" value={use.purpose} onChange={e => setUse({ ...use, purpose: e.target.value })} placeholder="যেমন: Panjabi EP-1021" /></label>
+              <label className="field"><span>প্রোডাকশনে গেছে (গজ) *</span><input className="input" type="number" step="any" required value={use.qty} onChange={e => setUse({ ...use, qty: e.target.value })} /></label>
+              <label className="field"><span>ওয়েস্টেজ (গজ)</span><input className="input" type="number" step="any" value={use.waste} onChange={e => setUse({ ...use, waste: e.target.value })} placeholder="0" /></label>
+              <label className="field"><span>কোন প্রোডাক্ট</span>
+                <input className="input" list="fab-products" value={use.product} onChange={e => setUse({ ...use, product: e.target.value })} placeholder="যেমন: পাঞ্জাবি" />
+                <datalist id="fab-products">{productOpts.map(p => <option key={p} value={p} />)}</datalist>
+              </label>
+              <label className="field"><span>কত পিস কাটিং / তৈরি</span><input className="input" type="number" value={use.pieces} onChange={e => setUse({ ...use, pieces: e.target.value })} placeholder="0" /></label>
+              <label className="field"><span>কোড / নোট</span><input className="input" value={use.purpose} onChange={e => setUse({ ...use, purpose: e.target.value })} placeholder="যেমন: EP-1021" /></label>
               <button type="submit" className="btn btn-primary"><Check size={15} /> সেভ</button>
             </form>
           </Card>
@@ -616,15 +637,18 @@ export function FabricStock() {
               <button type="button" className="x-icon-btn red" title="ডিলিট (স্টকে ফেরত যাবে)" onClick={async () => {
                 if (!window.confirm('এই ব্যবহার এন্ট্রি ডিলিট করলে পরিমাণটা আবার স্টকে যোগ হবে। ডিলিট করবেন?')) return;
                 const fab = fabricList.find(f => f.id === r.fabricId);
-                if (fab) await updateFabric(fab.id, { used_quantity: Math.max(0, num(fab.used_quantity) - num(r.qty)) });
+                if (fab) await updateFabric(fab.id, { used_quantity: Math.max(0, num(fab.used_quantity) - num(r.qty) - num(r.waste)) });
                 await deleteRecord(r._id, true);
               }}><Trash2 size={13} /></button>
             )}
             fields={[
               { key: 'date', label: 'তারিখ', type: 'date' },
               { key: 'fabric', label: 'কাপড়', strong: true },
-              { key: 'qty', label: 'পরিমাণ', type: 'number' },
-              { key: 'purpose', label: 'কী কাজে' },
+              { key: 'qty', label: 'প্রোডাকশনে (গজ)', type: 'number' },
+              { key: 'waste', label: 'ওয়েস্টেজ', type: 'number' },
+              { key: 'product', label: 'প্রোডাক্ট' },
+              { key: 'pieces', label: 'পিস', type: 'number' },
+              { key: 'purpose', label: 'কোড / নোট' },
             ]} />
         </>
       )}
