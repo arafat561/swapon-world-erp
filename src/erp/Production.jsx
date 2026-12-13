@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   Factory, Package, Target, BarChart3, Hash, Warehouse, Settings, Plus, Trash2, Pencil, Download, Search,
-  Layers, Calculator, AlertTriangle, TrendingUp, TrendingDown, Check, X, Boxes
+  Layers, Calculator, AlertTriangle, TrendingUp, TrendingDown, Check, X, Boxes, Lock
 } from 'lucide-react';
 import {
   useERP, Card, SectionHead, Kpi, Progress, PageHead, MiniTabs, Modal, Bars, HBars, ListEditor, RecordManager, AssignedInbox, NoticeBoard,
@@ -121,7 +121,8 @@ function CatTiles({ brand }) {
 
 // ---------------------------------------------------------------- production entry
 function ProductionEntry() {
-  const { prod, catsOf, codesOf, workDate, addProduction, updateProduction, deleteProduction, notify } = useFactory();
+  const { prod, catsOf, codesOf, workDate, addProduction, updateProduction, deleteProduction, notify, currentUser } = useFactory();
+  const isBoss = !!currentUser?.isBoss;
   const [brand, setBrand] = useState(BRANDS[0].id);
   const [cat, setCat] = useState('');
   const [code, setCode] = useState('');
@@ -175,8 +176,8 @@ function ProductionEntry() {
                   <td className="num" style={{ fontWeight: 800 }}>{fmtNum(p.qty)}</td>
                   <td className="ta-right">
                     <div style={{ display: 'inline-flex', gap: 6 }}>
-                      <button type="button" className="x-icon-btn blue" onClick={() => setEditing({ ...p })}><Pencil size={13} /></button>
-                      <button type="button" className="x-icon-btn red" onClick={() => deleteProduction(p.id)}><Trash2 size={13} /></button>
+                      {isBoss ? <button type="button" className="x-icon-btn red" title="ভুল এন্ট্রি মুছুন (শুধু Boss)" onClick={() => deleteProduction(p.id)}><Trash2 size={13} /></button>
+                        : <span className="x-lock"><Lock size={12} /> লক</span>}
                     </div>
                   </td>
                 </tr>
@@ -325,7 +326,7 @@ function StoreSection() {
           </table>
         </div>
       </Card>
-      <RecordManager col="factory_store" title="স্টোর / স্টোরেজ রেজিস্টার" sub="তৈরি মাল গোডাউনে জমা, শোরুমে পাঠানো, এক্সেসরিজ ইন/আউট" icon={Boxes} addLabel="স্টোর এন্ট্রি" dateMode="month"
+      <RecordManager col="factory_store" title="স্টোর / স্টোরেজ রেজিস্টার" sub="তৈরি মাল গোডাউনে জমা, শোরুমে পাঠানো, এক্সেসরিজ ইন/আউট" icon={Boxes} addLabel="স্টোর এন্ট্রি" dateMode="month" locked
         fields={[
           { key: 'date', label: 'তারিখ', type: 'date', required: true },
           { key: 'direction', label: 'ইন / আউট', type: 'select', options: ['In (জমা)', 'Out (বের)'], required: true, render: v => <span className={`badge ${v === 'In (জমা)' ? 'green' : 'red'}`}>{v}</span> },
@@ -460,7 +461,8 @@ function FabricForm({ initial, onSubmit, onCancel, submitLabel }) {
 }
 
 export function FabricStock() {
-  const { fabricList, workDate, getRecords, addRecord, updateRecord, deleteRecord, addFabric, updateFabric, deleteFabric, notify, getConfig } = useERP();
+  const { fabricList, workDate, getRecords, addRecord, updateRecord, deleteRecord, addFabric, updateFabric, deleteFabric, notify, getConfig, currentUser } = useERP();
+  const isBoss = !!currentUser?.isBoss;
   const [tab, setTab] = useState('stock');
   const [openForm, setOpenForm] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -544,6 +546,7 @@ export function FabricStock() {
             </div>} />
           {openForm && !editing && (
             <FabricForm initial={blank} submitLabel="স্টক সেভ করুন" onCancel={() => setOpenForm(false)} onSubmit={async d => {
+              if (!window.confirm('কাপড়ের ক্রয় সেভ করবেন? সেভ করার পর আর বদলানো যাবে না।')) return;
               const row = await addFabric(toPayload(d));
               if (row) { await saveMeta(row.id, d); setOpenForm(false); notify('কাপড়ের স্টক সেভ হয়েছে ✓', 'ok'); }
             }} />
@@ -578,8 +581,8 @@ export function FabricStock() {
                       <td><span className={`badge ${tone}`}>{st}</span></td>
                       <td className="ta-right" style={{ whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'inline-flex', gap: 6 }}>
-                          <button type="button" className="x-icon-btn blue" onClick={() => { setEditing(f); setOpenForm(false); }}><Pencil size={13} /></button>
-                          <button type="button" className="x-icon-btn red" onClick={() => deleteFabric(f.id)}><Trash2 size={13} /></button>
+                          {isBoss ? <button type="button" className="x-icon-btn red" title="ভুল এন্ট্রি মুছুন (শুধু Boss)" onClick={() => deleteFabric(f.id)}><Trash2 size={13} /></button>
+                            : <span className="x-lock"><Lock size={12} /> লক</span>}
                         </div>
                       </td>
                     </tr>
@@ -607,6 +610,7 @@ export function FabricStock() {
               e.preventDefault();
               const fab = fabricList.find(f => String(f.id) === String(use.fabricId));
               if (!fab || !num(use.qty)) return;
+              if (!window.confirm(`${label(fab)} — ${num(use.qty)} গজ ব্যবহার${num(use.waste) ? ` + ${num(use.waste)} গজ ওয়েস্ট` : ''} সেভ করবেন? পরে বদলানো যাবে না।`)) return;
               const ok = await updateFabric(fab.id, { used_quantity: num(fab.used_quantity) + num(use.qty) + num(use.waste) });
               if (ok) {
                 await addRecord('fabric_use', { date: use.date, fabricId: fab.id, fabric: label(fab), qty: num(use.qty), waste: num(use.waste), product: use.product, pieces: num(use.pieces), purpose: use.purpose });
@@ -633,7 +637,7 @@ export function FabricStock() {
             </form>
           </Card>
           <RecordManager col="fabric_use" title="ব্যবহারের রেকর্ড" icon={TrendingDown} canEdit={false}
-            rowActions={r => (
+            rowActions={r => !isBoss ? <span className="x-lock"><Lock size={12} /> লক</span> : (
               <button type="button" className="x-icon-btn red" title="ডিলিট (স্টকে ফেরত যাবে)" onClick={async () => {
                 if (!window.confirm('এই ব্যবহার এন্ট্রি ডিলিট করলে পরিমাণটা আবার স্টকে যোগ হবে। ডিলিট করবেন?')) return;
                 const fab = fabricList.find(f => f.id === r.fabricId);

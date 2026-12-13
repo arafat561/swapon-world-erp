@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  Scissors, Truck, ShoppingBag, Warehouse, PackageCheck, Store, Scale, Target, Send, Check, BarChart3, ClipboardCheck, Boxes, AlertTriangle
+  Lock, Scissors, Truck, ShoppingBag, Warehouse, PackageCheck, Store, Scale, Target, Send, Check, BarChart3, ClipboardCheck, Boxes, AlertTriangle
 } from 'lucide-react';
 import {
   useERP, Card, SectionHead, Kpi, Progress, PageHead, MiniTabs, Bars, HBars, RecordManager, AssignedInbox, NoticeBoard,
@@ -28,7 +28,7 @@ export function processSummary(rows) {
 }
 
 export function ProcessPlan() {
-  const { getRecords, updateRecord, workDate, getConfig } = useERP();
+  const { getRecords, updateRecord, workDate, getConfig, currentUser } = useERP();
   const all = getRecords('fac_process');
   const day = all.filter(r => r.date === workDate);
   const processes = [...new Set([...getConfig('fac_processes', FAC_PROCESSES), ...day.map(r => r.process)])].filter(Boolean);
@@ -62,7 +62,7 @@ export function ProcessPlan() {
       </div>
 
       <Card>
-        <SectionHead icon={ClipboardCheck} title="আজকের লাইন — অর্জন লিখুন" sub="দিনের শেষে বা কাজ শেষ হলে প্রতিটা লাইনের 'অর্জন' ঘরে পিস লিখে বাইরে ক্লিক করুন — সাথে সাথে সেভ হবে" />
+        <SectionHead icon={ClipboardCheck} title="আজকের লাইন — অর্জন লিখুন" sub="দিনের শেষে প্রতিটা লাইনের অর্জন পিস লিখে 'সেভ' চাপুন — একবার সেভ হলে লক হয়ে যাবে 🔒" />
         {day.length === 0 ? <div className="x-empty">আজকের কোনো টার্গেট দেওয়া হয়নি — নিচে "টার্গেট যোগ করুন" চাপুন</div> : (
           <div className="table-wrap">
             <table className="erp-table">
@@ -77,9 +77,19 @@ export function ProcessPlan() {
                       <td>{r.code || '—'}</td>
                       <td className="num">{fmtNum(r.target)}</td>
                       <td className="num">
-                        <input key={`${r._id}-${r.achieved}`} className="input" type="number" defaultValue={r.achieved ?? ''} placeholder="0" style={{ padding: '6px 8px', textAlign: 'right' }}
-                          onBlur={e => { if (String(e.target.value) !== String(r.achieved ?? '')) updateRecord(r._id, { achieved: num(e.target.value) }); }}
-                          onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); }} />
+                        {r.achieved !== undefined && r.achieved !== '' && r.achieved !== null ? (
+                          <span className="x-locked-val" title="সেভ হয়েছে — আর বদলানো যাবে না"><Lock size={11} /> {fmtNum(r.achieved)}</span>
+                        ) : (
+                          <form className="x-ach-form" onSubmit={e => {
+                            e.preventDefault();
+                            const v = e.currentTarget.elements.ach.value;
+                            if (v === '' || !window.confirm(`${r.product} (${r.process}) — অর্জন ${v} পিস সেভ করবেন? সেভের পর আর বদলানো যাবে না।`)) return;
+                            updateRecord(r._id, { achieved: num(v), achievedAt: new Date().toISOString(), achievedBy: currentUser.name });
+                          }}>
+                            <input name="ach" className="input" type="number" min="0" placeholder="পিস" />
+                            <button type="submit" className="btn btn-primary btn-sm">সেভ</button>
+                          </form>
+                        )}
                       </td>
                       <td><Progress value={p} /><span style={{ fontSize: 11, fontWeight: 800 }}>{p}%</span></td>
                       <td style={{ fontSize: 12.5, color: 'var(--muted)' }}>{r.note || ''}</td>
@@ -93,14 +103,14 @@ export function ProcessPlan() {
         )}
       </Card>
 
-      <RecordManager col="fac_process" title="টার্গেট রেজিস্টার" sub="কোন প্রোডাক্ট কোন প্রসেসে আজ কত পিস — প্রোডাক্ট বা প্রসেস নতুন হলে ড্রপডাউনে '➕ নতুন যোগ করুন'" icon={Scissors} addLabel="টার্গেট যোগ করুন"
+      <RecordManager col="fac_process" title="টার্গেট রেজিস্টার" sub="কোন প্রোডাক্ট কোন প্রসেসে আজ কত পিস — প্রোডাক্ট বা প্রসেস নতুন হলে ড্রপডাউনে '➕ নতুন যোগ করুন'" icon={Scissors} addLabel="টার্গেট যোগ করুন" locked
         fields={[
           { key: 'date', label: 'তারিখ', type: 'date', required: true },
           { key: 'product', label: 'প্রোডাক্ট', type: 'select', options: FAC_PRODUCTS, optionsKey: 'fac_products', required: true, strong: true },
           { key: 'process', label: 'প্রসেস', type: 'select', options: FAC_PROCESSES, optionsKey: 'fac_processes', required: true },
           { key: 'code', label: 'কোড (ঐচ্ছিক)' },
           { key: 'target', label: 'টার্গেট (পিস)', type: 'number', required: true },
-          { key: 'achieved', label: 'অর্জন (পিস)', type: 'number' },
+          { key: 'achieved', label: 'অর্জন (পিস)', type: 'number', noInput: true },
           { key: 'pc', label: 'অর্জন %', computed: r => (num(r.target) ? `${pct(r.achieved, r.target)}%` : '—') },
           { key: 'note', label: 'নোট', hideInTable: true },
         ]} />
@@ -117,8 +127,10 @@ export function ProcessPlan() {
 // 2) SUBCONTRACT — products given outside
 // =========================================================================
 export function Subcontract() {
-  const { getRecords } = useERP();
-  const all = getRecords('fac_contract');
+  const { getRecords, addRecord, notify, workDate, currentUser } = useERP();
+  const rets = getRecords('fac_contract_return');
+  const backOf = (id) => rets.filter(x => x.contractId === id).reduce((a, x) => a + num(x.qty), 0);
+  const all = getRecords('fac_contract').map(r => ({ ...r, qtyReceived: backOf(r._id) }));
   const by = {};
   all.forEach(r => {
     const k = r.contractor || '—';
@@ -150,7 +162,17 @@ export function Subcontract() {
           </table>
         </div>
       </Card>
-      <RecordManager col="fac_contract" title="বাইরে কন্ট্রাক্ট রেজিস্টার" sub="মাল ফেরত এলে এন্ট্রি এডিট করে 'ফেরত পেয়েছি' ঘরে পিস লিখুন" icon={Truck} addLabel="বাইরে দিলাম" dateMode="month"
+      <RecordManager col="fac_contract" title="বাইরে কন্ট্রাক্ট রেজিস্টার" sub="মাল ফেরত এলে সেই লাইনের 'ফেরত পেলাম' বাটনে পিস লিখুন — একাধিকবার আংশিক ফেরতও দেওয়া যায়" icon={Truck} addLabel="বাইরে দিলাম" dateMode="month" locked
+        rowActions={r => backOf(r._id) < num(r.qtyGiven) && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+            const left = num(r.qtyGiven) - backOf(r._id);
+            const v = window.prompt(`${r.contractor} — ${r.product}: কত পিস ফেরত পেলেন? (বাকি ${left})`, String(left));
+            if (!v || !num(v)) return;
+            if (!window.confirm(`${num(v)} পিস ফেরত এন্ট্রি সেভ করবেন? পরে বদলানো যাবে না।`)) return;
+            const ok = await addRecord('fac_contract_return', { contractId: r._id, date: workDate, qty: num(v), by: currentUser.name });
+            if (ok) notify('ফেরত এন্ট্রি সেভ হয়েছে ✓', 'ok');
+          }}><PackageCheck size={13} /> ফেরত পেলাম</button>
+        )}
         fields={[
           { key: 'date', label: 'দেওয়ার তারিখ', type: 'date', required: true },
           { key: 'contractor', label: 'কন্ট্রাক্টর / কারখানা', type: 'select', options: [], optionsKey: 'fac_contractors', required: true, strong: true },
@@ -158,8 +180,8 @@ export function Subcontract() {
           { key: 'process', label: 'কী কাজ', type: 'select', options: ['ফুল প্রোডাক্ট', ...FAC_PROCESSES], optionsKey: 'fac_contract_work', required: true },
           { key: 'code', label: 'কোড' },
           { key: 'qtyGiven', label: 'দেওয়া (পিস)', type: 'number', required: true },
-          { key: 'qtyReceived', label: 'ফেরত পেয়েছি (পিস)', type: 'number' },
-          { key: 'left', label: 'বাকি', computed: r => num(r.qtyGiven) - num(r.qtyReceived), render: v => <b style={{ color: v > 0 ? 'var(--red)' : 'var(--green)' }}>{fmtNum(v)}</b> },
+          { key: 'got', label: 'ফেরত পেয়েছি', computed: r => backOf(r._id), render: v => fmtNum(v) },
+          { key: 'left', label: 'বাকি', computed: r => num(r.qtyGiven) - backOf(r._id), render: v => <b style={{ color: v > 0 ? 'var(--red)' : 'var(--green)' }}>{fmtNum(v)}</b> },
           { key: 'rate', label: 'রেট (প্রতি পিস ৳)', type: 'money' },
           { key: 'dueDate', label: 'ফেরতের তারিখ', type: 'date' },
           { key: 'note', label: 'নোট', hideInTable: true },
@@ -208,7 +230,7 @@ export function Purchases() {
           </div>
         )}
       </Card>
-      <RecordManager col="fac_purchase" title="পারচেস রেজিস্টার" sub="বাটন (রেগুলার / স্ন্যাপ), সুতা, জিপার, লেবেল — যা কেনা হয়। নতুন ধরন বা কালার হলে ড্রপডাউনে '➕ নতুন যোগ করুন'" icon={ShoppingBag} addLabel="পারচেস যোগ করুন" dateMode="month"
+      <RecordManager col="fac_purchase" title="পারচেস রেজিস্টার" sub="বাটন (রেগুলার / স্ন্যাপ), সুতা, জিপার, লেবেল — যা কেনা হয়। নতুন ধরন বা কালার হলে ড্রপডাউনে '➕ নতুন যোগ করুন'" icon={ShoppingBag} addLabel="পারচেস যোগ করুন" dateMode="month" locked
         fields={[
           { key: 'date', label: 'তারিখ', type: 'date', required: true },
           { key: 'itemType', label: 'কী কেনা হলো', type: 'select', options: FAC_PURCHASE_TYPES, optionsKey: 'fac_purchase_types', required: true, strong: true },
@@ -287,7 +309,7 @@ export function WarehouseSend() {
   const { statusOf, recvOf } = useWarehouse();
   return (
     <>
-      <RecordManager col="wh_send" title="ওয়্যারহাউসে পাঠানো" sub="কোন কোডের কত পিস ওয়্যারহাউসে পাঠালেন — ওয়্যারহাউস রিসিভ করলে স্ট্যাটাস নিজে বদলাবে" icon={Send} addLabel="ওয়্যারহাউসে পাঠালাম" dateMode="month"
+      <RecordManager col="wh_send" title="ওয়্যারহাউসে পাঠানো" sub="কোন কোডের কত পিস ওয়্যারহাউসে পাঠালেন — ওয়্যারহাউস রিসিভ করলে স্ট্যাটাস নিজে বদলাবে" icon={Send} addLabel="ওয়্যারহাউসে পাঠালাম" dateMode="month" locked
         fields={[
           { key: 'date', label: 'তারিখ', type: 'date', required: true },
           { key: 'code', label: 'কোড', required: true, strong: true },
@@ -319,6 +341,7 @@ function ReceiveBox({ s }) {
       </div>
       <form className="x-recv-form" onSubmit={async e => {
         e.preventDefault();
+        if (!window.confirm(`কোড ${s.code}: ${fmtNum(q)} পিস রিসিভ হিসেবে সেভ করবেন? পরে বদলানো যাবে না।`)) return;
         const ok = await addRecord('wh_receive', { sendId: s._id, date: workDate, code: s.code, product: s.product, qtySent: num(s.qty), qtyReceived: num(q), note, by: currentUser.name });
         if (ok) notify(`কোড ${s.code}: ${fmtNum(q)} পিস রিসিভ হয়েছে ✓`, 'ok');
       }}>
@@ -366,7 +389,7 @@ export function WarehouseDesk() {
       {tab === 'shop' && (
         <>
           {shopRows.length > 0 && <Card><SectionHead icon={Store} title="এই মাসে কোন শপে কত পিস গেছে" /><HBars rows={shopRows} valueFmt={v => `${fmtNum(v)} পিস`} /></Card>}
-          <RecordManager col="wh_dispatch" title="শপে / হেড অফিসে পাঠানো" sub="কে নিয়ে গেল, কোথায় গেল, কত পিস — নতুন শপ হলে ড্রপডাউনে '➕ নতুন যোগ করুন'" icon={Store} addLabel="শপে পাঠালাম" dateMode="month"
+          <RecordManager col="wh_dispatch" title="শপে / হেড অফিসে পাঠানো" sub="কে নিয়ে গেল, কোথায় গেল, কত পিস — নতুন শপ হলে ড্রপডাউনে '➕ নতুন যোগ করুন'" icon={Store} addLabel="শপে পাঠালাম" dateMode="month" locked
             fields={[
               { key: 'date', label: 'তারিখ', type: 'date', required: true },
               { key: 'code', label: 'কোড', type: 'select', options: w.codeRows.filter(r => r.stock > 0).map(r => r.code), required: true, strong: true },
@@ -416,6 +439,10 @@ export const FACTORY2_CSS = `
   .x-recv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px; border: 1px solid #F6D68B; background: #FFFCF3; border-radius: 14px; margin-bottom: 10px; animation: x-rise .4s ease both; }
   .x-recv-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
   .x-recv-form .field { min-width: 120px; }
+  .x-ach-form { display: inline-flex; gap: 6px; justify-content: flex-end; }
+  .x-ach-form .input { width: 84px; padding: 6px 8px; text-align: right; }
+  .x-locked-val { display: inline-flex; align-items: center; gap: 5px; font-weight: 800; font-family: var(--font-num); color: var(--text-strong); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; }
+  .x-locked-val svg { color: var(--muted); }
   @media (max-width: 900px) { .x-proc-hero, .x-recv { grid-template-columns: 1fr; justify-items: start; } }
 `;
 

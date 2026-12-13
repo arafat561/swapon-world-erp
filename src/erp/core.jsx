@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
   Plus, Pencil, Trash2, X, Download, Search, Settings, Send, Check, Clock,
-  MessageSquare, ListChecks, ChevronDown, ChevronUp, Flag, ChevronRight } from 'lucide-react';
+  MessageSquare, ListChecks, ChevronDown, ChevronUp, Flag, ChevronRight , Lock } from 'lucide-react';
 
 // =========================================================================
 // SHARED CONTEXT — App.jsx provides data + actions to every department page
@@ -79,6 +79,9 @@ export const downloadCsv = (filename, header, rows) => {
 // EXTRA CSS (appended after the main ENTERPRISE_CSS)
 // =========================================================================
 export const THEME_CSS = `
+  .x-lock { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: #64748B; background: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 999px; padding: 3px 9px; }
+  .x-lock-note { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: #92400E; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; }
+
   /* ===== Theme 2.0 — layered depth (Polaris-style), glass topbar, refined navigation ===== */
   :root {
     --bg: #F2F5FA;
@@ -161,6 +164,71 @@ export const THEME_CSS = `
   .x-empty { border-radius: 14px; }
   ::selection { background: rgba(37,99,235,.18); }
   @media (prefers-reduced-motion: reduce) { .x-spark-line { animation: none; stroke-dashoffset: 0; } .nav-item:hover { transform: none; } }
+  /* ===== Theme 3.0 — elevation tokens, layered surfaces (Atlassian / Material 3 / Polaris research) ===== */
+  :root {
+    --canvas: #F3F5F9;              /* page: off-white, not pure white */
+    --surface-raised: #FFFFFF;      /* cards */
+    --surface-sunken: #F6F8FB;      /* panels inside cards (forms, tables, lists) */
+    --surface-overlay: #FFFFFF;     /* modals, menus */
+    --elev-0: 0 0 0 1px rgba(15,23,42,.06);
+    --elev-1: 0 0 0 1px rgba(15,23,42,.05), 0 1px 2px rgba(15,23,42,.06), 0 2px 6px -2px rgba(15,23,42,.06);
+    --elev-2: 0 0 0 1px rgba(15,23,42,.05), 0 2px 4px rgba(15,23,42,.05), 0 12px 24px -12px rgba(30,41,82,.22);
+    --elev-3: 0 0 0 1px rgba(15,23,42,.06), 0 8px 16px -6px rgba(15,23,42,.12), 0 32px 64px -24px rgba(30,41,82,.38);
+    --hl: inset 0 1px 0 rgba(255,255,255,.9);
+    --ease: cubic-bezier(.2,.8,.2,1);
+    --bg: var(--canvas);
+  }
+  html, body, #root { background: radial-gradient(1100px 460px at 90% -160px, rgba(37,99,235,.08), transparent 60%), var(--canvas) !important; }
+  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+
+  /* numbers line up in columns (tabular figures, like Stripe) */
+  .num, .x-kpi-val, .x-proc-num, .x-buy-qty, .erp-table td, .x-vs .big { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+
+  /* level 1: cards rest flat-ish, lift on hover */
+  .card { background: var(--surface-raised); border: 1px solid rgba(15,23,42,.06); border-radius: 18px; box-shadow: var(--elev-1), var(--hl); transition: box-shadow .25s var(--ease), transform .25s var(--ease); }
+  .card:hover { box-shadow: var(--elev-2), var(--hl); transform: none; }
+  .x-kpi { border-radius: 18px; border: 1px solid rgba(15,23,42,.06); box-shadow: var(--elev-1), var(--hl); }
+  .x-kpi::before { content: ''; position: absolute; left: 16px; right: 16px; top: 0; bottom: auto; width: auto; height: 3px; border-radius: 0 0 4px 4px; background: var(--k, var(--primary)); opacity: .85; }
+  .x-kpi:hover { box-shadow: var(--elev-2), var(--hl); transform: translateY(-2px); }
+
+  /* level -1: sunken panels inside cards */
+  .card .x-form { background: var(--surface-sunken); border: 1px solid rgba(15,23,42,.06); border-style: solid; box-shadow: inset 0 1px 2px rgba(15,23,42,.04); border-radius: 14px; }
+  .card .table-wrap { border: 1px solid rgba(15,23,42,.07); box-shadow: none; border-radius: 14px; }
+  .erp-table thead th { position: sticky; top: 0; z-index: 2; background: #F8FAFC; backdrop-filter: blur(6px); }
+  .erp-table tfoot td { background: #F8FAFC; font-weight: 800; border-top: 1px solid rgba(15,23,42,.08); }
+
+  /* level 3: overlays */
+  .x-modal-bg { background: rgba(15,23,42,.42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .x-modal { background: var(--surface-overlay); border-radius: 20px; box-shadow: var(--elev-3); border: 1px solid rgba(15,23,42,.06); }
+
+  /* page header: quiet surface with an accent edge */
+  .page-header { border-radius: 20px; box-shadow: var(--elev-1), var(--hl); border: 1px solid rgba(15,23,42,.06); }
+  .page-header::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 4px; border-radius: 0 4px 4px 0; background: linear-gradient(180deg, #60A5FA, #2563EB); }
+  .page-header h1, .page-header h2 { letter-spacing: -.015em; }
+
+  /* tabs → segmented control */
+  .x-mini-tabs { background: #E9EEF5; border: 1px solid rgba(15,23,42,.05); box-shadow: inset 0 1px 2px rgba(15,23,42,.06); padding: 5px; border-radius: 14px; gap: 4px; flex-wrap: wrap; overflow: visible; }
+  .x-mini-tabs button { color: #475569; transition: background .2s var(--ease), color .2s, box-shadow .2s; }
+  .x-mini-tabs button:hover { background: rgba(255,255,255,.6); color: #0F172A; }
+  .x-mini-tabs button.on { background: #fff; color: #1D4ED8; box-shadow: var(--elev-1); }
+  .x-mini-tabs button.on .cnt { background: #EBF1FF; color: #1D4ED8; }
+
+  /* section titles */
+  .card-title { font-weight: 800; letter-spacing: -.01em; color: #0F172A; }
+  .card-sub { color: #64748B; }
+
+  /* badges: softer, outlined */
+  .badge { box-shadow: inset 0 0 0 1px rgba(15,23,42,.05); font-weight: 700; }
+
+  /* accessible focus everywhere */
+  button:focus-visible, a:focus-visible, .nav-item:focus-visible { outline: 3px solid rgba(59,130,246,.45); outline-offset: 2px; }
+
+  /* scrollbars */
+  .table-wrap::-webkit-scrollbar, .content::-webkit-scrollbar { width: 8px; height: 8px; }
+  .table-wrap::-webkit-scrollbar-thumb, .content::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+
+  @media (prefers-reduced-motion: reduce) { .x-kpi:hover { transform: none; } }
+
 `;
 
 export const EXTRA_CSS = `
@@ -679,12 +747,12 @@ export const useList = (key, defaults) => {
 // =========================================================================
 const fieldOptions = (f, getConfig) => (f.optionsKey ? getConfig(f.optionsKey, f.options || []) : f.options || []);
 
-export function RecordForm({ fields, initial, onSubmit, onCancel, submitLabel = 'সেভ করুন' }) {
+export function RecordForm({ fields, initial, onSubmit, onCancel, submitLabel = 'সেভ করুন', confirmText }) {
   const { getConfig, setConfig } = useERP();
   const [form, setForm] = useState(initial);
   return (
-    <form className="x-form" onSubmit={(e) => { e.preventDefault(); onSubmit(form); }}>
-      {fields.filter(f => !f.computed).map(f => {
+    <form className="x-form" onSubmit={(e) => { e.preventDefault(); if (confirmText && !window.confirm(confirmText)) return; onSubmit(form); }}>
+      {fields.filter(f => !f.computed && !f.noInput).map(f => {
         const v = form[f.key] ?? '';
         const set = (val) => setForm({ ...form, [f.key]: val });
         let input;
@@ -726,9 +794,11 @@ export function RecordForm({ fields, initial, onSubmit, onCancel, submitLabel = 
 export function RecordManager({
   col, fields, title, sub, icon, dateKey = 'date', dateMode = 'day', filterFn, defaults = {},
   sortFn, rowActions, emptyText, csvName, canEdit = true, addLabel = 'নতুন এন্ট্রি', startOpen = false, compact = false,
-  extraFilter
+  extraFilter, locked = false
 }) {
-  const { getRecords, addRecord, updateRecord, deleteRecord, workDate, notify, getConfig } = useERP();
+  const { getRecords, addRecord, updateRecord, deleteRecord, workDate, notify, getConfig, currentUser } = useERP();
+  const isBoss = !!(currentUser && currentUser.isBoss);
+  const canFix = !locked || isBoss;
   const [open, setOpen] = useState(startOpen);
   const [editing, setEditing] = useState(null);
   const [q, setQ] = useState('');
@@ -799,8 +869,9 @@ export function RecordManager({
           </div>
         }
       />
+      {open && !editing && locked && <div className="x-lock-note"><Lock size={13} /> সাবধানে লিখুন — সেভ করার পর এই এন্ট্রি আর এডিট বা ডিলিট করা যাবে না</div>}
       {open && !editing && (
-        <RecordForm fields={fields} initial={initial()} onCancel={() => setOpen(false)}
+        <RecordForm fields={fields} initial={initial()} onCancel={() => setOpen(false)} confirmText={locked ? 'এন্ট্রিটা সেভ করবেন? সেভ করার পর আর বদলানো যাবে না।' : null}
           onSubmit={async (data) => {
             const ok = await addRecord(col, data);
             if (ok) { notify('সেভ হয়েছে ✓', 'ok'); setOpen(false); }
@@ -821,7 +892,7 @@ export function RecordManager({
             <tr>
               <th style={{ width: 44 }}>#</th>
               {tableFields.map(f => <th key={f.key} className={f.type === 'number' || f.type === 'money' ? 'num' : ''}>{f.label}</th>)}
-              {(canEdit || rowActions) && <th className="ta-right">অ্যাকশন</th>}
+              {(canEdit || rowActions) && <th className="ta-right">{locked && !isBoss ? 'স্ট্যাটাস' : 'অ্যাকশন'}</th>}
             </tr>
           </thead>
           <tbody>
@@ -840,8 +911,9 @@ export function RecordManager({
                   <td className="ta-right" style={{ whiteSpace: 'nowrap' }}>
                     <div style={{ display: 'inline-flex', gap: 6 }}>
                       {rowActions && rowActions(r)}
-                      {canEdit && <button type="button" className="x-icon-btn blue" title="এডিট" onClick={() => { setEditing(r); setOpen(false); }}><Pencil size={14} /></button>}
-                      {canEdit && <button type="button" className="x-icon-btn red" title="ডিলিট" onClick={() => deleteRecord(r._id)}><Trash2 size={14} /></button>}
+                      {canEdit && !locked && <button type="button" className="x-icon-btn blue" title="এডিট" onClick={() => { setEditing(r); setOpen(false); }}><Pencil size={14} /></button>}
+                      {canEdit && canFix && <button type="button" className="x-icon-btn red" title={locked ? 'ভুল এন্ট্রি মুছুন (শুধু Boss)' : 'ডিলিট'} onClick={() => deleteRecord(r._id)}><Trash2 size={14} /></button>}
+                      {locked && !isBoss && <span className="x-lock" title="সেভ হওয়া এন্ট্রি আর বদলানো যায় না"><Lock size={12} /> লক</span>}
                     </div>
                   </td>
                 )}
