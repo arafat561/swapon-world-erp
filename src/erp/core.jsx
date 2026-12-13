@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
   Plus, Pencil, Trash2, X, Download, Search, Settings, Send, Check, Clock,
-  MessageSquare, ListChecks, ChevronDown, ChevronUp, Flag
-} from 'lucide-react';
+  MessageSquare, ListChecks, ChevronDown, ChevronUp, Flag, ChevronRight } from 'lucide-react';
 
 // =========================================================================
 // SHARED CONTEXT — App.jsx provides data + actions to every department page
@@ -195,6 +194,61 @@ export const EXTRA_CSS = `
   .studio-task-card { border-radius: 14px; box-shadow: 0 1px 2px rgba(15,23,42,.04); transition: box-shadow .15s; }
   .studio-task-card:hover { box-shadow: 0 8px 22px -12px rgba(15,23,42,.25); }
   @media (max-width: 1100px) { .x-split { grid-template-columns: 1fr; } }
+  /* ===== Motion & refreshed look ===== */
+  @keyframes x-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes x-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes x-num { from { opacity: 0; transform: translateY(6px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+  .content .card, .content .x-kpi, .content .x-mini-tabs, .content .page-header, .content .x-guide { animation: x-rise .45s cubic-bezier(.2,.8,.2,1) both; }
+  .x-kpis > :nth-child(1) { animation-delay: .03s; } .x-kpis > :nth-child(2) { animation-delay: .08s; } .x-kpis > :nth-child(3) { animation-delay: .13s; }
+  .x-kpis > :nth-child(4) { animation-delay: .18s; } .x-kpis > :nth-child(5) { animation-delay: .23s; } .x-kpis > :nth-child(6) { animation-delay: .28s; }
+  .x-kpis > :nth-child(7) { animation-delay: .33s; } .x-kpis > :nth-child(8) { animation-delay: .38s; }
+  .card { transition: box-shadow .2s, transform .2s, border-color .2s; }
+  .btn { transition: transform .12s, box-shadow .15s, background .15s, color .15s, border-color .15s; }
+  .btn:active { transform: scale(.97); }
+  .x-progress > div { transform-origin: left; animation: x-grow .9s cubic-bezier(.2,.8,.2,1) both; }
+
+  .page-header { position: relative; overflow: hidden; background: linear-gradient(120deg, #FFFFFF 0%, #F3F7FF 60%, #EAF1FF 100%); border: 1px solid var(--border); border-radius: 18px; padding: 18px 22px; box-shadow: var(--shadow); }
+  .page-header::after { content: ''; position: absolute; right: -60px; top: -80px; width: 240px; height: 240px; border-radius: 50%; background: radial-gradient(circle, rgba(37,99,235,.14), transparent 70%); pointer-events: none; }
+  .page-header .page-icon { width: 50px; height: 50px; border-radius: 14px; background: linear-gradient(135deg, #2563EB, #1E3A8A); color: #fff; box-shadow: 0 10px 20px -10px rgba(30,58,138,.8); }
+  .page-header .page-title { font-size: 21px; letter-spacing: -.01em; }
+
+  .x-kpi { padding: 16px 16px 14px; border-radius: 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--k) 6%, #fff) 0%, #fff 70%); transition: transform .2s, box-shadow .2s, border-color .2s; }
+  .x-kpi::before { left: 0; right: 0; top: 0; bottom: auto; width: auto; height: 3px; background: linear-gradient(90deg, var(--k), color-mix(in srgb, var(--k) 40%, #fff)); }
+  .x-kpi:hover { transform: translateY(-3px); box-shadow: 0 18px 32px -18px color-mix(in srgb, var(--k) 55%, transparent); }
+  .x-kpi.click:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--k) 40%, #fff); }
+  .x-kpi:focus-visible { outline: 2px solid var(--k); outline-offset: 2px; }
+  .x-kpi-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .x-kpi-ic { width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: var(--k); background: color-mix(in srgb, var(--k) 12%, #fff); }
+  .x-kpi-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--k); }
+  .x-kpi .hint { position: static; display: inline-flex; align-items: center; gap: 2px; padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--k) 10%, #fff); color: var(--k); font-size: 10.5px; font-weight: 800; opacity: .85; transition: opacity .15s; }
+  .x-kpi.click:hover .hint { opacity: 1; }
+  .x-kpi .l { font-size: 12.5px; font-weight: 700; color: #5B6B82; }
+  .x-kpi .v { font-size: 27px; margin-top: 2px; letter-spacing: -.01em; animation: x-num .5s ease both; }
+
+  .x-mini-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding: 6px; border-radius: 16px; }
+  .x-mini-tabs button { white-space: nowrap; transition: background .2s, color .2s, box-shadow .2s; }
+  .x-mini-tabs button:hover:not(.on) { background: #F1F5FB; color: var(--text-strong); }
+  .x-mini-tabs button.on { background: linear-gradient(135deg, #2563EB, #1D4ED8); box-shadow: 0 8px 16px -8px rgba(29,78,216,.8); }
+
+  .x-guide { margin-bottom: 18px; border-radius: 16px; padding: 14px 16px; background: linear-gradient(120deg, #FFFBEB, #FFF7E0); border: 1px solid #FBE3A6; }
+  .x-guide-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 13.5px; color: #7A4B00; }
+  .x-guide-head button { border: 0; background: transparent; color: #9A6B10; font-weight: 700; font-size: 12px; cursor: pointer; font-family: inherit; }
+  .x-guide-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .x-guide-step { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid #F6E2B3; border-radius: 12px; padding: 10px 12px; animation: x-rise .45s ease both; }
+  .x-guide-step span { width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; background: #F59E0B; color: #fff; font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; font-family: var(--font-num); }
+  .x-guide-step p { margin: 0; font-size: 12.8px; line-height: 1.5; color: #4A3B17; font-weight: 600; }
+  .x-guide-pill { margin-bottom: 14px; border: 1px dashed #F2C66D; background: #FFFBEB; color: #8A5A00; font-weight: 700; font-size: 12.5px; padding: 6px 12px; border-radius: 999px; cursor: pointer; font-family: inherit; }
+
+  .x-inbox { border: 1px solid #F6D68B !important; background: linear-gradient(180deg, #FFFCF3, #fff 40%); position: relative; }
+  .x-inbox::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; border-radius: 18px 0 0 18px; background: linear-gradient(180deg, #F59E0B, #EF4444); }
+  .x-inbox-head { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+  .x-inbox-ic { width: 40px; height: 40px; border-radius: 12px; background: #FEF3C7; display: flex; align-items: center; justify-content: center; font-size: 19px; animation: x-ring 2.6s ease-in-out infinite; }
+  .x-count { display: inline-block; min-width: 22px; padding: 1px 7px; margin-left: 6px; border-radius: 999px; background: #EF4444; color: #fff; font-size: 12px; text-align: center; font-family: var(--font-num); vertical-align: middle; }
+  .x-inbox .x-list-row { padding: 12px 4px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .content .card, .content .x-kpi, .content .x-mini-tabs, .content .page-header, .content .x-guide, .x-guide-step, .x-kpi .v, .x-progress > div, .x-inbox-ic { animation: none !important; }
+  }
   @media print {
     .sidebar, .topbar, .cal-bar, .no-print, .x-mini-tabs, .hero, .x-banner, .x-notice, .toast { display: none !important; }
     body, #root, .app-shell, .main-col { background: #fff !important; display: block !important; }
@@ -224,6 +278,41 @@ export class SafeArea extends React.Component {
     }
     return this.props.children;
   }
+}
+
+// Simple "how to use this page" guide, shown on top of every department
+const GUIDES = {
+  dashboard: ['উপরের কার্ডে আজকের হাজিরা, প্রোডাকশন ও সেল দেখুন — কার্ডে ক্লিক করলে নামসহ বিস্তারিত', '"কাজ দিন" বাটন দিয়ে যেকোনো ডিপার্টমেন্ট বা ব্যক্তিকে কাজ পাঠান', '"রিপোর্ট সেন্টার" ট্যাবে যেকোনো রিপোর্ট প্রিন্ট বা ডাউনলোড করুন'],
+  admin: ['সকালে হাজিরা শিটে সবার আসার সময় দিন — দেরি হলে Late নিজে বসে যাবে', 'নিচে "হাজিরা সেভ করুন" চাপুন', 'ছুটি, রিকুইজিশন ও নোটিশ নিচের ট্যাবগুলো থেকে দিন'],
+  manager: ['"১৮-পয়েন্ট ফলো-আপ" ট্যাবে প্রতিটা কাজ শেষ হলে ✓ চাপুন', 'কাজ মনিটরে লাল (ডেডলাইন পার) কাজগুলোর ফলো-আপ নিন', 'অ্যাপ্রুভাল ট্যাবে ছুটি ও কেনাকাটার অনুরোধ অনুমোদন দিন'],
+  head_sales: ['ওভারভিউতে সব অপারেশনের আজকের অবস্থা দেখুন', 'ফলো-আপ চেকলিস্টের প্রতিটা ধাপ শেষ হলে ✓ চাপুন', 'টিমের কাজ মনিটর থেকে পিছিয়ে থাকা কাজের ফলো-আপ নিন'],
+  senior_accounts: ['প্রতিদিনের আয় ও খরচ "আয়" / "খরচ" ট্যাবে এন্ট্রি দিন', 'কুরিয়ার, ভেন্ডর আর স্যালারি নিজ নিজ ট্যাবে যোগ করুন', 'মাস শেষে "মাসিক সামারি" বা "রিপোর্ট" থেকে CSV/PDF নিন'],
+  creative_it: ['আজকের ভিডিও/ডিজাইনের কাজ যোগ করুন', 'কাজ শেষ হলে ফাইল আপলোড করে স্ট্যাটাস বদলান', 'বস অ্যাপ্রুভ করলে ফাইল ফাইনাল হবে'],
+  marketing: ['"১৮-পয়েন্ট ফলো-আপ" — প্রতিটা কাজ শেষ হলে ✓ চাপুন', '"কনটেন্ট ক্যালেন্ডার"-এ পোস্টের প্ল্যান দিন, "অ্যাড ক্যাম্পেইন"-এ খরচ ও সেল লিখুন', 'দিন শেষে "পেজ রিপোর্ট" দিন — বস রিপোর্ট দেখতে পাবেন'],
+  cc_coordinator: ['সেলস ড্যাশবোর্ডে আজ ও গতকালের সেল দেখুন', 'প্রতিটা ফলো-আপ ধাপ শেষ হলে ✓ চাপুন', 'অর্ডার হ্যান্ডওভার ট্যাবে অর্ডার বুঝে নিন'],
+  cc_leader_morning: ['প্রতি ঘণ্টার ফলো-আপ ধাপ সময়মতো ✓ করুন — দেরি হলে লাল দেখাবে', '"সেলস এন্ট্রি" ট্যাবে প্রতিজন এজেন্টের অর্ডার ও সেল লিখুন', 'শিফট শেষে সেলস রিপোর্ট চেক করুন'],
+  cc_leader_evening: ['প্রতি ঘণ্টার ফলো-আপ ধাপ সময়মতো ✓ করুন — দেরি হলে লাল দেখাবে', '"সেলস এন্ট্রি" ট্যাবে প্রতিজন এজেন্টের অর্ডার ও সেল লিখুন', 'শিফট শেষে সেলস রিপোর্ট চেক করুন'],
+  reception: ['কেউ বাইরে গেলে নাম ও কারণ দিয়ে "বের হলো" এন্ট্রি দিন', 'ফিরে এলে তালিকা থেকে "ফিরেছে" চাপুন — সময় নিজে হিসাব হবে', 'ভিজিটর ও পার্সেল নিজ নিজ ট্যাবে লিখুন'],
+  factory: ['"দৈনিক প্রোডাকশন এন্ট্রি" ট্যাবে ক্যাটাগরি, কোড ও পিস লিখুন', 'ক্যাটাগরিতে ক্লিক করলে কোড অনুযায়ী দিন/মাসের হিসাব দেখবেন', 'মাসিক টার্গেট ও CSV ট্যাব থেকে রিপোর্ট নামান'],
+  fabric_stock: ['নতুন কাপড় এলে "কাপড় যোগ করুন" দিয়ে এন্ট্রি দিন', 'কাপড় ব্যবহার হলে "ব্যবহার" এন্ট্রি দিন — স্টক নিজে কমে যাবে', 'লাল দাগের লটগুলো শেষের পথে — সময়মতো অর্ডার দিন'],
+};
+export function DeptGuide({ deptId }) {
+  const steps = GUIDES[deptId];
+  const key = `swerp_guide_${deptId}`;
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) !== 'closed'; } catch (e) { return true; } });
+  if (!steps) return null;
+  const toggle = () => { const n = !open; setOpen(n); try { localStorage.setItem(key, n ? 'open' : 'closed'); } catch (e) { /* ignore */ } };
+  if (!open) {
+    return <button type="button" className="x-guide-pill no-print" onClick={toggle}>💡 এই পেজ কীভাবে ব্যবহার করবেন?</button>;
+  }
+  return (
+    <div className="x-guide no-print">
+      <div className="x-guide-head"><b>💡 ৩ ধাপে এই পেজ ব্যবহার করুন</b><button type="button" onClick={toggle}>লুকান ✕</button></div>
+      <div className="x-guide-steps">
+        {steps.map((t, i) => <div key={i} className="x-guide-step" style={{ animationDelay: `${i * 80}ms` }}><span>{i + 1}</span><p>{t}</p></div>)}
+      </div>
+    </div>
+  );
 }
 
 // Ctrl+K quick switcher
@@ -283,7 +372,16 @@ export const SectionHead = ({ title, sub, right, icon: Icon }) => (
   </div>
 );
 
-export const PageHead = ({ icon: Icon, title, sub, right }) => (
+export const PageHead = (props) => {
+  const ctx = useERP();
+  return (
+    <>
+      <PageHeadInner {...props} />
+      {ctx && ctx.activeDept && <DeptGuide deptId={ctx.activeDept} />}
+    </>
+  );
+};
+const PageHeadInner = ({ icon: Icon, title, sub, right }) => (
   <div className="page-header" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
       {Icon && <div className="page-icon"><Icon size={22} /></div>}
@@ -298,10 +396,14 @@ export const PageHead = ({ icon: Icon, title, sub, right }) => (
 
 const TONE = { blue: '#1D4ED8', green: '#15803D', amber: '#D97706', red: '#B91C1C', indigo: '#4338CA', purple: '#6D28D9', gray: '#64748B', teal: '#0F766E' };
 export const Kpi = ({ label, value, sub, tone = 'blue', icon: Icon, onClick, hint }) => (
-  <div className={`x-kpi ${onClick ? 'click' : ''}`} style={{ '--k': TONE[tone] || tone }} onClick={onClick}>
-    {onClick && <span className="hint">{hint || 'বিস্তারিত →'}</span>}
-    <div className="l">{Icon && <Icon size={14} color={TONE[tone]} />} {label}</div>
-    <div className="v">{value}</div>
+  <div className={`x-kpi ${onClick ? 'click' : ''}`} style={{ '--k': TONE[tone] || tone }} onClick={onClick}
+    role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={onClick ? (e) => { if (e.key === 'Enter') onClick(); } : undefined}>
+    <div className="x-kpi-top">
+      <span className="x-kpi-ic">{Icon ? <Icon size={17} /> : <span className="x-kpi-dot" />}</span>
+      {onClick && <span className="hint">{hint || 'বিস্তারিত'} <ChevronRight size={12} /></span>}
+    </div>
+    <div className="l">{label}</div>
+    <div className="v" key={String(value)}>{value}</div>
     {sub && <div className="s">{sub}</div>}
   </div>
 );
@@ -925,11 +1027,14 @@ export function AssignedInbox({ role }) {
   if (list.length === 0) return null;
   return (
     <>
-      <div className="x-banner">
-        <span style={{ fontSize: 18 }}>📌</span>
-        <span>আপনার কাছে <b>{list.length} টি</b> নতুন/চলমান কাজ পাঠানো হয়েছে:</span>
-      </div>
-      <Card style={{ marginBottom: 20, borderColor: '#F6D68B' }}>
+      <Card className="x-inbox" style={{ marginBottom: 20 }}>
+        <div className="x-inbox-head">
+          <span className="x-inbox-ic">📌</span>
+          <div>
+            <div className="card-title">ম্যানেজমেন্ট থেকে আসা কাজ <span className="x-count">{list.length}</span></div>
+            <div className="card-sub">কাজ শুরু করলে "চলছে", শেষ হলে "✓ সম্পন্ন" চাপুন — প্রেরক সাথে সাথে জানতে পারবেন</div>
+          </div>
+        </div>
         {list.slice(0, 8).map(t => (
           <div key={t.id} className="x-list-row">
             <div style={{ minWidth: 0 }}>

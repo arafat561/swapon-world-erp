@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { Bell, Send } from 'lucide-react';
-import { ERPContext, EXTRA_CSS, SafeArea, Modal, CommandPalette, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
+import { ERPContext, EXTRA_CSS, SafeArea, Modal, CommandPalette, DeptGuide, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
 import Executive from './erp/Executive.jsx';
 import { GeneralManager, HeadOfOperation, AdminExtras } from './erp/Management.jsx';
 import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDesk } from './erp/Frontline.jsx';
@@ -2003,7 +2003,7 @@ export default function App() {
 
   const workDate = selectedHistoryDate || todayStr;
   const erpCtx = {
-    currentUser: { ...currentUser, isBoss }, USERS, seenMap, workDate, todayStr, go: setActiveDeptId,
+    currentUser: { ...currentUser, isBoss }, USERS, seenMap, activeDept: activeDeptId, workDate, todayStr, go: setActiveDeptId,
     tasks: regularTasks, getRecords, addRecord, updateRecord, deleteRecord, getConfig, setConfig,
     att: { staff: [...headOfficeRoster, ...afternoonRoster], factory: factoryAttRoster, saved: attendanceSaved },
     attendanceSheets: tasks.filter(t => t.role === 'attendance_sheet').map(t => {
@@ -2172,6 +2172,7 @@ export default function App() {
           ) : (
             <>
               {renderCalendar()}
+              {['dashboard', 'admin', 'creative_it'].includes(activeDeptId) && <DeptGuide deptId={activeDeptId} />}
               <SafeArea resetKey={activeDeptId}>
 
               {/* 1. BOSS EXECUTIVE DASHBOARD */}
