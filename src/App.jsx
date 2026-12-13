@@ -7,6 +7,7 @@ import { GeneralManager, HeadOfOperation, AdminExtras } from './erp/Management.j
 import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDesk } from './erp/Frontline.jsx';
 import { FactoryManager, FabricStock } from './erp/Production.jsx';
 import SeniorAccounts from './erp/Accounts.jsx';
+import { TodayScore, GAME_CSS, GAME_DEPTS } from './erp/Gamify.jsx';
 
 // Departments allowed to send tasks to other departments
 const ASSIGNER_IDS = ['dashboard', 'manager', 'head_sales', 'creative_it', 'admin', 'cc_coordinator'];
@@ -2003,7 +2004,13 @@ export default function App() {
 
   const workDate = selectedHistoryDate || todayStr;
   const erpCtx = {
-    currentUser: { ...currentUser, isBoss }, USERS, seenMap, activeDept: activeDeptId, workDate, todayStr, go: setActiveDeptId,
+    currentUser: { ...currentUser, isBoss }, USERS, seenMap, activeDept: activeDeptId,
+    underHead: (
+      <>
+        <DeptGuide deptId={activeDeptId} />
+        {GAME_DEPTS.includes(activeDeptId) && <TodayScore deptId={activeDeptId} />}
+      </>
+    ), workDate, todayStr, go: setActiveDeptId,
     tasks: regularTasks, getRecords, addRecord, updateRecord, deleteRecord, getConfig, setConfig,
     att: { staff: [...headOfficeRoster, ...afternoonRoster], factory: factoryAttRoster, saved: attendanceSaved },
     attendanceSheets: tasks.filter(t => t.role === 'attendance_sheet').map(t => {
@@ -2020,7 +2027,7 @@ export default function App() {
   return (
     <ERPContext.Provider value={erpCtx}>
     <div className="app-shell">
-      <style>{ENTERPRISE_CSS + EXTRA_CSS}</style>
+      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS}</style>
 
       {/* SIDEBAR */}
       <aside className="sidebar">
@@ -2173,6 +2180,7 @@ export default function App() {
             <>
               {renderCalendar()}
               {['dashboard', 'admin', 'creative_it'].includes(activeDeptId) && <DeptGuide deptId={activeDeptId} />}
+              {['admin', 'creative_it'].includes(activeDeptId) && <TodayScore deptId={activeDeptId} />}
               <SafeArea resetKey={activeDeptId}>
 
               {/* 1. BOSS EXECUTIVE DASHBOARD */}

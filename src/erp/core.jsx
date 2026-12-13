@@ -377,7 +377,7 @@ export const PageHead = (props) => {
   return (
     <>
       <PageHeadInner {...props} />
-      {ctx && ctx.activeDept && <DeptGuide deptId={ctx.activeDept} />}
+      {ctx && ctx.underHead}
     </>
   );
 };
@@ -429,19 +429,40 @@ export const Modal = ({ title, sub, onClose, children, wide }) => (
   </div>
 );
 
-export const MiniTabs = ({ tabs, value, onChange }) => (
-  <div className="x-mini-tabs">
-    {tabs.map(t => {
-      const Icon = t.icon;
-      return (
-        <button key={t.id} type="button" className={value === t.id ? 'on' : ''} onClick={() => onChange(t.id)}>
-          {Icon && <Icon size={15} />} {t.label}
-          {t.count !== undefined && <span className="cnt">{t.count}</span>}
-        </button>
-      );
-    })}
-  </div>
-);
+// Shows the first few tabs; the rest go into a "আরও" menu so pages stay simple
+export const MiniTabs = ({ tabs, value, onChange, max = 5 }) => {
+  const [more, setMore] = useState(false);
+  const overflow = tabs.length > max + 1;
+  let shown = overflow ? tabs.slice(0, max) : tabs;
+  const active = tabs.find(t => t.id === value);
+  if (overflow && active && !shown.includes(active)) shown = [...shown, active];
+  const rest = overflow ? tabs.filter(t => !shown.includes(t)) : [];
+  const Btn = (t, extra = '') => {
+    const Icon = t.icon;
+    return (
+      <button key={t.id} type="button" className={`${value === t.id ? 'on' : ''} ${extra}`} onClick={() => { onChange(t.id); setMore(false); }}>
+        {Icon && <Icon size={15} />} {t.label}
+        {t.count !== undefined && <span className="cnt">{t.count}</span>}
+      </button>
+    );
+  };
+  return (
+    <div className="x-mini-tabs" style={overflow ? { overflow: 'visible' } : undefined}>
+      {shown.map(t => Btn(t))}
+      {rest.length > 0 && (
+        <div className="x-more" style={{ marginLeft: 'auto' }}>
+          <button type="button" className={more ? 'on' : ''} onClick={() => setMore(!more)}>আরও {rest.length}টি <ChevronDown size={14} /></button>
+          {more && (
+            <>
+              <div className="x-drop-veil" onClick={() => setMore(false)} />
+              <div className="x-more-menu" style={{ zIndex: 95 }}>{rest.map(t => Btn(t))}</div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const Bars = ({ data, height = 150, valueFmt = fmtNum, color }) => {
   const max = Math.max(1, ...data.map(d => num(d.value)));

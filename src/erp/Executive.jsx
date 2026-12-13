@@ -7,6 +7,7 @@ import {
   useERP, Card, SectionHead, Kpi, Progress, Modal, Bars, HBars, Avatar, AssignTaskForm,
   TaskMonitor, num, fmtNum, money, pct, shiftDate, isDoneStatus, parseTask, localDateStr, minutesBetween, nowHM, fmtDuration, NoticeBoard
 } from './core.jsx';
+import { Leaderboard } from './Gamify.jsx';
 import { ReportCenter, StaffPerformance, ScorecardLive } from './Reports.jsx';
 import { MiniTabs } from './core.jsx';
 import { FileText, Award } from 'lucide-react';
@@ -217,6 +218,7 @@ function LiveDashboard() {
       </div>
 
       <NoticeBoard />
+      <Leaderboard />
       {overdue.length > 0 && (
         <div className="x-banner" style={{ background: '#FFF1F1', borderColor: '#F5C2C2', color: '#8A1C1C' }}>
           <AlertTriangle size={18} /> <span><b>{overdue.length} টি কাজের ডেডলাইন পার হয়ে গেছে</b> — নিচের টাস্ক মনিটরে "ডেডলাইন পার" ফিল্টার দিয়ে দেখুন।</span>
