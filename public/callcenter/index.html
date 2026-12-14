@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call Center Dashboard — Swapon's World</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f4f6fa;--surface-1:#ffffff;--surface-2:#f8fafc;--border:#e4e8ef;--grid:#eef1f5;
+  --text-primary:#191919;--text-secondary:#5f6670;--text-muted:#8a919b;
+  --series-1:#257de0;--series-2:#f47230;--series-3:#00b894;--series-4:#6a4ce2;
+  --good:#0a7d2c;--good-bg:#e6f5ea;--warn:#9a5b00;--warn-bg:#fff4dc;--bad:#c4302b;--bad-bg:#fdeaea;
+  --brand:#0f172a;--accent:#e11d24;
+}
+@media (prefers-color-scheme:dark){:root{
+  color-scheme:dark;
+  --bg:#111214;--surface-1:#191919;--surface-2:#202124;--border:#2e3035;--grid:#26282c;
+  --text-primary:#efefef;--text-secondary:#a4a8ae;--text-muted:#7d8189;
+  --series-1:#338ced;--series-2:#e76624;--series-3:#00a888;--series-4:#9887ef;
+  --good:#4cc46a;--good-bg:#14301c;--warn:#e0a640;--warn-bg:#33270f;--bad:#f07070;--bad-bg:#3a1717;
+  --brand:#0b0f1a;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text-primary);font:14px/1.45 "Segoe UI",system-ui,"Noto Sans Bengali",sans-serif;-webkit-font-smoothing:antialiased}
+header{background:var(--brand);color:#fff;padding:14px 28px;display:flex;align-items:center;gap:18px;flex-wrap:wrap;position:sticky;top:0;z-index:5}
+.logo{display:flex;align-items:center;gap:12px}
+.logo .mark{width:38px;height:38px;border-radius:10px;background:#fff;display:grid;place-items:center;padding:4px}
+.logo b{display:block;font-size:15px;letter-spacing:.03em}
+.logo small{color:#93c5fd;font-size:11px;font-weight:600}
+header .grow{flex:1}
+header select,header button,header label.btn{font:inherit;font-size:13px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#fff;padding:7px 12px;cursor:pointer}
+header button:hover,header label.btn:hover{background:#334155}
+.live{display:flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1}
+.dot{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.25)}
+main{max-width:1440px;margin:0 auto;padding:22px 28px 60px}
+h2{font-size:15px;margin:0 0 2px}
+.sub{color:var(--text-secondary);font-size:12.5px;margin:0 0 14px}
+.grid{display:grid;gap:16px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:16px}
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:14px;padding:16px 18px}
+.kpi .label{font-size:12px;color:var(--text-secondary);font-weight:600;letter-spacing:.02em}
+.kpi .value{font-size:28px;font-weight:700;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.kpi .note{font-size:12px;color:var(--text-muted)}
+.kpi.alert{border-color:color-mix(in srgb,var(--bad) 45%,var(--border))}
+.kpi.alert .value{color:var(--bad)}
+.highlights{grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-bottom:16px}
+.hl{display:flex;gap:14px;align-items:center}
+.hl .ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:20px;flex-shrink:0}
+.hl .t{font-size:12px;color:var(--text-secondary);font-weight:600}
+.hl .v{font-size:17px;font-weight:700}
+.hl .n{font-size:12.5px;color:var(--text-secondary)}
+.two{grid-template-columns:1.6fr 1fr;margin-bottom:16px}
+@media(max-width:1000px){.two{grid-template-columns:1fr}}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary);margin-bottom:8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+svg text{fill:var(--text-secondary);font-size:11px}
+.tip{position:fixed;pointer-events:none;background:var(--surface-1);color:var(--text-primary);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,.15);display:none;z-index:50;min-width:150px}
+.tip b{display:block;margin-bottom:4px}
+.tip div{display:flex;justify-content:space-between;gap:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-secondary);text-align:left;font-weight:600;padding:9px 10px;border-bottom:1px solid var(--border);white-space:nowrap;background:var(--surface-2);position:sticky;top:0;cursor:pointer;user-select:none}
+td{padding:9px 10px;border-bottom:1px solid var(--grid);font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:hover td{background:var(--surface-2)}
+td.num,th.num{text-align:right}
+.scroll{overflow:auto;max-height:520px;border-radius:10px;border:1px solid var(--border)}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11.5px;font-weight:600}
+.p-good{background:var(--good-bg);color:var(--good)}
+.p-warn{background:var(--warn-bg);color:var(--warn)}
+.p-bad{background:var(--bad-bg);color:var(--bad)}
+.p-info{background:color-mix(in srgb,var(--series-1) 14%,transparent);color:var(--series-1)}
+.bar{height:6px;border-radius:3px;background:var(--grid);min-width:70px;position:relative}
+.bar span{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--series-1)}
+.name-input{font:inherit;border:1px dashed transparent;background:transparent;color:inherit;padding:2px 4px;border-radius:5px;width:120px}
+.name-input:hover,.name-input:focus{border-color:var(--border);background:var(--surface-2);outline:none}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.toolbar input,.toolbar select{font:inherit;font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)}
+.section{margin-bottom:16px}
+.tl-row{display:grid;grid-template-columns:150px 1fr 90px;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid var(--grid)}
+.tl-row .who{font-weight:600;font-size:13px}
+.tl-row .who small{display:block;color:var(--text-muted);font-weight:400}
+.tl-row .tot{text-align:right;font-size:12.5px;color:var(--text-secondary)}
+.empty{padding:60px 20px;text-align:center;color:var(--text-secondary)}
+.drop{position:fixed;inset:0;background:rgba(15,23,42,.7);color:#fff;display:none;place-items:center;font-size:22px;z-index:60}
+.foot{color:var(--text-muted);font-size:12px;margin-top:22px;line-height:1.6}
+.toast{position:fixed;bottom:22px;right:22px;background:#0f172a;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;display:none;z-index:70}
+@media print{header{position:static}.scroll{max-height:none}}
+body.embed header{position:static;padding:10px 16px}body.embed .logo{display:none}body.embed main{padding:16px 4px 40px}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <div class="mark"><svg viewBox="0 0 120 100" width="100%" height="100%"><polygon points="8,24 34,24 44,44 56,44 46,58 26,58" fill="#E11D24"/><polygon points="112,24 86,24 76,44 64,44 74,58 94,58" fill="#E11D24"/><polygon points="60,6 76,22 66,32 56,22 46,32 76,62 60,94 44,78 54,68 64,78 74,68 44,38" fill="#0F172A"/></svg></div>
+    <div><b>CALL CENTER DASHBOARD</b><small>Swapon's World • Issabel CDR Analytics</small></div>
+  </div>
+  <div class="grow"></div>
+  <span class="live" id="live"><span class="dot"></span><span id="liveText">Live</span></span>
+  <select id="daySel" aria-label="Select day"></select>
+  <label class="btn" title="Issabel থেকে Download করা CDR CSV ফাইল দিন">⬆ CSV Upload<input type="file" id="file" accept=".csv" multiple hidden></label>
+  <button id="shareBtn" style="display:none;background:#16a34a;border-color:#16a34a" title="টিম লিডারদের দেওয়ার লিঙ্ক কপি করুন">🔗 শেয়ার লিঙ্ক</button>
+  <button id="refresh" title="Refresh">⟳ Refresh</button>
+  <button onclick="window.print()" title="Print / PDF">🖨</button>
+  <button id="lock" title="এই ডিভাইস থেকে পাসওয়ার্ড মুছুন" onclick="localStorage.removeItem('swerp_cc_pw');location.reload()">🔒</button>
+</header>
+
+<main id="app"><div class="empty">লোড হচ্ছে…</div></main>
+<div class="tip" id="tip"></div>
+<div class="drop" id="drop">CSV ফাইল এখানে ছেড়ে দিন</div>
+<div class="toast" id="toast"></div>
+
+<script>
+if (new URLSearchParams(location.search).get('embed')) document.body.classList.add('embed');
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pct = x => x == null ? '–' : Math.round(x * 100) + '%';
+const fmtDur = s => { s = s || 0; const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${ss}s` : `${ss}s`; };
+const n = x => (x || 0).toLocaleString('en-US');
+const LINE_NAMES = { '9610000383': 'Hotline 383', '9610824507': 'Hotline 507' };
+const lineName = d => LINE_NAMES[d] || d || '–';
+let state = { day: null, data: null, agents: {}, sort: { k: 'inAnswered', d: -1 }, cbFilter: 'pending', logQ: '', logF: 'all' };
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 3500); }
+
+// ---- Cloud mode: reports come from the ERP database (Supabase), encrypted.
+const SB_URL = 'https://ndaxzdzkotubloaehpqe.supabase.co', SB_KEY = 'sb_publishable_SyY1YxpTqsdD0-azaXRQiw_yJMnC4bO';
+const PW_KEY = 'swerp_cc_pw';
+const sb = (q) => fetch(SB_URL + '/rest/v1/tasks?' + q, { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY }, cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('ডেটাবেস ' + r.status); return r.json(); });
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const keyCache = {};
+async function decrypt(blob, pw) {
+  const p = JSON.parse(blob);
+  const ck = p.salt + '|' + pw;
+  if (!keyCache[ck]) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+    keyCache[ck] = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(p.salt), iterations: p.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  }
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(p.iv) }, keyCache[ck], b64(p.data));
+  const txt = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  return JSON.parse(txt);
+}
+function askPassword(wrong) {
+  document.querySelector('label.btn').style.display = 'none';
+  $('#app').innerHTML = `<div class="card" style="max-width:420px;margin:60px auto;text-align:center;padding:32px">
+    <div style="font-size:36px">🔒</div><h2 style="font-size:18px;margin:8px 0">কল সেন্টার ড্যাশবোর্ড</h2>
+    <p class="sub">কাস্টমারদের তথ্য সুরক্ষিত রাখতে পাসওয়ার্ড দিন। একবার দিলে এই ডিভাইসে মনে রাখবে।</p>
+    ${wrong ? '<p style="color:var(--bad);font-weight:600">পাসওয়ার্ড সঠিক নয়, আবার চেষ্টা করুন</p>' : ''}
+    <form id="pwForm"><input id="pwIn" type="password" placeholder="পাসওয়ার্ড (SW-....)" autocomplete="current-password" style="width:100%;font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-primary);margin-bottom:10px">
+    <button style="width:100%;font:inherit;font-weight:600;padding:10px;border-radius:8px;border:0;background:var(--series-1);color:#fff;cursor:pointer">খুলুন</button></form></div>`;
+  $('#pwIn').focus();
+  $('#pwForm').onsubmit = e => { e.preventDefault(); localStorage.setItem(PW_KEY, $('#pwIn').value.trim()); loadDays(); };
+}
+async function loadDays(keepDay) {
+  state.canEdit = false;
+  document.querySelector('label.btn').style.display = 'none';
+  $('#shareBtn').style.display = 'none';
+  const pw = localStorage.getItem(PW_KEY);
+  if (!pw) return askPassword(false);
+  const rows = await sb('select=time&role=eq.rec:cc_day&order=time.desc');
+  const list = [...new Set(rows.map(r => r.time))];
+  const sel = $('#daySel');
+  sel.innerHTML = list.map(d => `<option value="${d}">${new Date(d + 'T00:00').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</option>`).join('');
+  if (!list.length) { $('#app').innerHTML = '<div class="card empty"><h2>এখনো কোনো রিপোর্ট আপলোড হয়নি</h2><p>অফিসের ল্যাপটপে ড্যাশবোর্ড চালু হলে রিপোর্ট নিজে থেকেই এখানে চলে আসবে।</p></div>'; return; }
+  const want = new URLSearchParams(location.search).get('day');
+  state.day = (keepDay && list.includes(keepDay)) ? keepDay : (want && list.includes(want)) ? want : list[0];
+  sel.value = state.day;
+  await loadDay();
+}
+async function loadDay() {
+  const pw = localStorage.getItem(PW_KEY);
+  const rows = await sb('select=title&role=eq.rec:cc_day&time=eq.' + state.day + '&limit=1');
+  if (!rows.length) return;
+  let d;
+  try { d = await decrypt(rows[0].title, pw); } catch { localStorage.removeItem(PW_KEY); return askPassword(true); }
+  state.data = d;
+  state.agents = Object.fromEntries((d.agents || []).filter(a => a.name).map(a => [a.ext, a.name]));
+  render();
+  const at = new Date(d.syncedAt), ageMin = (Date.now() - at) / 60000;
+  const t = at.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const dot = document.querySelector('#live .dot');
+  const isToday = state.day === new Date().toLocaleDateString('en-CA');
+  if (!isToday || ageMin < 10) { $('#liveText').textContent = 'শেষ আপডেট ' + t; dot.style.background = '#22c55e'; $('#live').title = 'অফিসের ল্যাপটপ চালু থাকলে প্রতি ৩ মিনিটে আপডেট হয়'; }
+  else { $('#liveText').textContent = 'শেষ আপডেট ' + t + ' (অফিসের ল্যাপটপ বন্ধ / সিঙ্ক হচ্ছে না)'; dot.style.background = '#f59e0b'; $('#live').title = 'অফিসের ল্যাপটপে ড্যাশবোর্ড চালু হলে আবার আপডেট হবে'; }
+}
+function emptyHTML(watch) {
+  return `<div class="card empty"><h2>এখনো কোনো CDR ডেটা নেই</h2>
+  <p>Issabel → Reports → CDR Report → <b>Download → CSV</b> করুন। ফাইলটা Downloads ফোল্ডারে পড়লে ড্যাশবোর্ড নিজে থেকেই নিয়ে নেবে।<br>অথবা উপরের <b>CSV Upload</b> বাটন ব্যবহার করুন / ফাইল টেনে এনে এখানে ছেড়ে দিন।</p>
+  <p class="foot">Watching: ${(watch || []).map(esc).join(' • ')}</p></div>`;
+}
+
+const agentLabel = (ext) => { const nm = state.agents[ext]; return nm ? `${esc(nm)} <span style="color:var(--text-muted)">(${esc(ext)})</span>` : `Ext ${esc(ext)}`; };
+
+function render() {
+  const d = state.data, s = d.summary;
+  if (d.error) { $('#app').innerHTML = `<div class="card empty">${esc(d.error)}</div>`; return; }
+  const dayLabel = new Date(d.day + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const notAns = s.incoming - s.incomingAnswered;
+  $('#app').innerHTML = `
+  <div style="display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+    <div><h2 style="font-size:20px">${dayLabel}</h2><p class="sub" style="margin:0">প্রথম কল ${s.firstCall} • শেষ কল ${s.lastCall} • ${n(s.totalLegs)} CDR রেকর্ড বিশ্লেষণ করা হয়েছে</p></div>
+  </div>
+  <div class="grid kpis">
+    ${kpi('মোট কল (Total Calls)', n(s.totalCalls), `ইনকামিং ${n(s.incoming)} • আউটগোয়িং ${n(s.outgoing)}`)}
+    ${kpi('ইনকামিং কল', n(s.incoming), `${n(s.uniqueCallers)} জন আলাদা কাস্টমার`)}
+    ${kpi('ইনকামিং রিসিভ', n(s.incomingAnswered), `Answer rate ${pct(s.answerRate)}`)}
+    ${kpi('মিসড / রিজেক্ট', n(notAns), `No answer ${n(s.incomingMissed)} • DND ${n(s.incomingRejected)}`, notAns > s.incomingAnswered)}
+    ${kpi('কলব্যাক বাকি', n(s.pendingCallbacks), 'মিসড কাস্টমার, কেউ ফোন করেনি', s.pendingCallbacks > 0)}
+    ${kpi('DND / রিজেক্ট', n(s.dndRejections), `${s.dndAgents} জন এজেন্ট কল ফিরিয়েছে`, s.dndRejections > 0)}
+    ${kpi('আউটগোয়িং কানেক্টেড', n(s.outgoingAnswered), `${n(s.outgoing)} কলের মধ্যে ${pct(s.outgoing ? s.outgoingAnswered / s.outgoing : null)}`)}
+    ${kpi('মোট টক টাইম', fmtDur(s.inTalk + s.outTalk), `ইনকামিং গড় ${fmtDur(s.avgInTalk)}`)}
+  </div>
+  <div class="grid highlights">
+    ${hl('🏆', 'var(--good-bg)', 'সবচেয়ে বেশি ইনকামিং রিসিভ', s.topIn ? agentLabel(s.topIn.ext) : '—', s.topIn ? `${s.topIn.n} টা ইনকামিং কল ধরেছে` : 'আজ কেউ ইনকামিং ধরেনি')}
+    ${hl('📞', 'color-mix(in srgb,var(--series-1) 14%,transparent)', 'সবচেয়ে বেশি আউটগোয়িং কানেক্ট', s.topOut ? agentLabel(s.topOut.ext) : '—', s.topOut ? `${s.topOut.n} টা কল কানেক্ট হয়েছে` : '')}
+    ${hl('⛔', 'var(--bad-bg)', 'সবচেয়ে বেশি DND / রিজেক্ট', s.topDnd ? agentLabel(s.topDnd.ext) : 'কেউ না 👍', s.topDnd ? `${s.topDnd.n} টা কল ফিরিয়েছে • আনুমানিক ${fmtDur(s.topDnd.minutes * 60)} DND` : '')}
+  </div>
+  <div class="grid two">
+    <div class="card"><h2>ঘণ্টাভিত্তিক ইনকামিং কল</h2><p class="sub">প্রতি ঘণ্টায় কতগুলো কল এসেছে আর কী হয়েছে</p>
+      <div class="legend"><span><i style="background:var(--series-1)"></i>রিসিভ</span><span><i style="background:var(--series-2)"></i>মিসড (No answer)</span><span><i style="background:var(--series-3)"></i>DND / রিজেক্ট</span></div>
+      <div id="chartIn"></div></div>
+    <div class="card"><h2>ঘণ্টাভিত্তিক আউটগোয়িং কল</h2><p class="sub">এজেন্টরা কাস্টমারকে কতগুলো কল দিয়েছে</p>
+      <div class="legend"><span><i style="background:var(--series-1)"></i>কানেক্টেড</span><span><i style="background:var(--series-2)"></i>কানেক্ট হয়নি</span></div>
+      <div id="chartOut"></div></div>
+  </div>
+  <div class="card section"><h2>এজেন্ট পারফরম্যান্স (IP / Extension অনুযায়ী)</h2>
+    <p class="sub">নামের ঘরে ক্লিক করে এজেন্টের নাম লিখে দিন, সেভ হয়ে থাকবে। কলামের মাথায় ক্লিক করলে সাজানো যাবে।</p>
+    <div class="scroll" id="agentTable"></div></div>
+  <div class="grid two">
+    <div class="card"><h2>DND টাইমলাইন: কে কখন কল ফিরিয়েছে</h2>
+      <p class="sub">লাইন ফাঁকা থাকা অবস্থায় যে কল BUSY ফেরত গেছে, সেটাকে DND/রিজেক্ট ধরা হয়েছে। ২০ মিনিটের মধ্যে পরপর হলে একই DND সময় ধরা হয়েছে।</p>
+      <div class="legend"><span><i style="background:color-mix(in srgb,var(--series-3) 35%,transparent)"></i>আনুমানিক DND সময়</span><span><i style="background:var(--series-3)"></i>রিজেক্ট হওয়া কল</span><span><i style="background:var(--series-1)"></i>রিসিভ করা ইনকামিং</span></div>
+      <div id="dndTl"></div></div>
+    <div class="card"><h2>হটলাইন অনুযায়ী ইনকামিং</h2><p class="sub">কোন নম্বরে কল এসেছে আর কোন এক্সটেনশনে রিং হয়েছে</p><div id="lines"></div></div>
+  </div>
+  <div class="card section"><h2>মিসড কাস্টমার ও কলব্যাক</h2>
+    <p class="sub">যেসব কাস্টমারের কল ধরা হয়নি, পরে কেউ ফোন করেছে কিনা</p>
+    <div class="toolbar"><select id="cbFilter">
+      <option value="pending">কলব্যাক বাকি</option><option value="callback-tried">কলব্যাক চেষ্টা হয়েছে, কানেক্ট হয়নি</option>
+      <option value="called-back">কলব্যাক হয়েছে</option><option value="got-through">পরে নিজেই কল করে কানেক্ট হয়েছে</option><option value="all">সব</option></select>
+      <span class="sub" style="margin:0" id="cbCount"></span></div>
+    <div class="scroll" id="cbTable"></div></div>
+  <div class="card section"><h2>ইনকামিং কল লগ</h2>
+    <div class="toolbar"><input id="logQ" placeholder="নম্বর / এক্সটেনশন খুঁজুন…" value="${esc(state.logQ)}">
+      <select id="logF"><option value="all">সব</option><option value="answered">রিসিভ</option><option value="missed">মিসড</option><option value="rejected">DND / রিজেক্ট</option></select></div>
+    <div class="scroll" id="logTable"></div></div>
+  <p class="foot">ডেটা সোর্স: Issabel CDR (অফিসের ল্যাপটপ প্রতি ৩ মিনিটে আপডেট পাঠায়, তালাবদ্ধ অবস্থায়)। PBX বা MicroSIP-এ কিছু পরিবর্তন করা হয় না।<br>
+  DND হিসাব: MicroSIP-এ DND চালু থাকলে PBX কলটাকে "BUSY" হিসেবে লেখে। ওই এক্সটেনশন তখন অন্য কলে ব্যস্ত না থাকলে সেটাকে DND বা হাতে রিজেক্ট ধরা হয়েছে। DND-এর সময় হিসাবটা আনুমানিক, কারণ PBX শুধু কল আসার মুহূর্তটা রেকর্ড করে।</p>`;
+
+  $('#cbFilter').value = state.cbFilter; $('#logF').value = state.logF;
+  $('#cbFilter').onchange = e => { state.cbFilter = e.target.value; renderCallbacks(); };
+  $('#logQ').oninput = e => { state.logQ = e.target.value; renderLog(); };
+  $('#logF').onchange = e => { state.logF = e.target.value; renderLog(); };
+  stackChart('#chartIn', d.hours, [['inAnswered', 'var(--series-1)', 'রিসিভ'], ['inMissed', 'var(--series-2)', 'মিসড'], ['inRejected', 'var(--series-3)', 'DND / রিজেক্ট']]);
+  stackChart('#chartOut', d.hours.map(h => ({ h: h.h, ok: h.outAnswered, no: h.out - h.outAnswered })), [['ok', 'var(--series-1)', 'কানেক্টেড'], ['no', 'var(--series-2)', 'কানেক্ট হয়নি']]);
+  renderAgents(); renderDnd(); renderLines(); renderCallbacks(); renderLog();
+}
+const kpi = (l, v, note, alert) => `<div class="card kpi${alert ? ' alert' : ''}"><div class="label">${l}</div><div class="value">${v}</div><div class="note">${note}</div></div>`;
+const hl = (ic, bg, t, v, nn) => `<div class="card hl"><div class="ic" style="background:${bg}">${ic}</div><div><div class="t">${t}</div><div class="v">${v}</div><div class="n">${nn}</div></div></div>`;
+
+// ---- Stacked bar chart (SVG) with hover tooltip
+function stackChart(sel, data, series) {
+  const el = $(sel), W = el.clientWidth || 600, H = 230, P = { l: 34, r: 8, t: 10, b: 26 };
+  if (!data.length) { el.innerHTML = '<div class="empty" style="padding:30px">ডেটা নেই</div>'; return; }
+  const max = Math.max(1, ...data.map(d => series.reduce((s, [k]) => s + (d[k] || 0), 0)));
+  const step = niceStep(max), top = Math.ceil(max / step) * step;
+  const iw = W - P.l - P.r, ih = H - P.t - P.b, bw = iw / data.length, barW = Math.min(34, bw * 0.62);
+  const y = v => P.t + ih - v / top * ih;
+  let g = '';
+  for (let v = 0; v <= top; v += step) g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  data.forEach((d, i) => {
+    const x = P.l + i * bw + (bw - barW) / 2; let acc = 0;
+    const segs = series.filter(([k]) => d[k] > 0);
+    segs.forEach(([k, c], j) => {
+      const v = d[k], y1 = y(acc + v), y0 = y(acc), h = Math.max(0, y0 - y1 - (j < segs.length - 1 ? 2 : 0));
+      const topSeg = j === segs.length - 1, r = topSeg ? Math.min(4, h) : 0;
+      g += topSeg ? `<path d="M${x},${y0} V${y1 + r} Q${x},${y1} ${x + r},${y1} H${x + barW - r} Q${x + barW},${y1} ${x + barW},${y1 + r} V${y0} Z" fill="${c}"/>`
+                  : `<rect x="${x}" y="${y0 - h}" width="${barW}" height="${h}" fill="${c}"/>`;
+      acc += v;
+    });
+    if (i % Math.ceil(34 / bw) === 0) g += `<text x="${x + barW / 2}" y="${H - 8}" text-anchor="middle">${hourLbl(d.h)}</text>`;
+    g += `<rect x="${P.l + i * bw}" y="${P.t}" width="${bw}" height="${ih}" fill="transparent" data-i="${i}" class="hit"/>`;
+  });
+  el.innerHTML = `<svg width="${W}" height="${H}" role="img">${g}</svg>`;
+  el.querySelectorAll('.hit').forEach(r => {
+    r.onmousemove = e => { const d = data[+r.dataset.i]; const tot = series.reduce((s, [k]) => s + (d[k] || 0), 0);
+      showTip(e, `<b>${hourLbl(d.h)} – ${hourLbl(d.h + 1)}</b>${series.map(([k, c, l]) => `<div><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${c};margin-right:5px"></i>${l}</span><b>${d[k] || 0}</b></div>`).join('')}<div style="border-top:1px solid var(--border);margin-top:4px;padding-top:4px"><span>মোট</span><b>${tot}</b></div>`);
+      r.setAttribute('fill', 'rgba(127,127,127,.08)'); };
+    r.onmouseleave = () => { hideTip(); r.setAttribute('fill', 'transparent'); };
+  });
+}
+const niceStep = m => { const raw = m / 4, p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map(k => k * p).find(s => s >= raw) || p * 10; };
+const hourLbl = h => { h = h % 24; return (h % 12 || 12) + (h < 12 ? 'am' : 'pm'); };
+function showTip(e, html) { const t = $('#tip'); t.innerHTML = html; t.style.display = 'block'; const x = Math.min(e.clientX + 14, innerWidth - t.offsetWidth - 10); t.style.left = x + 'px'; t.style.top = (e.clientY + 14) + 'px'; }
+function hideTip() { $('#tip').style.display = 'none'; }
+
+// ---- Agent table
+const COLS = [
+  ['ext', 'Ext'], ['name', 'এজেন্ট'], ['inAnswered', 'ইনকামিং রিসিভ', 1], ['inOffered', 'রিং হয়েছে', 1], ['inAnswerRate', 'রিসিভ %', 1],
+  ['inMissed', 'মিসড', 1], ['inRejected', 'DND/রিজেক্ট', 1], ['dndMinutes', 'DND সময় (আনু.)', 1], ['inBusyOnCall', 'কলে ব্যস্ত', 1],
+  ['out', 'আউটগোয়িং', 1], ['outAnswered', 'কানেক্টেড', 1], ['totalTalk', 'টক টাইম', 1], ['aht', 'গড় কল', 1], ['first', 'প্রথম'], ['last', 'শেষ'],
+];
+function renderAgents() {
+  const { k, d } = state.sort;
+  const rows = state.data.agents.map(a => ({ ...a, name: state.agents[a.ext] || '' }))
+    .sort((a, b) => ((a[k] ?? -1) > (b[k] ?? -1) ? 1 : (a[k] ?? -1) < (b[k] ?? -1) ? -1 : 0) * d);
+  const maxIn = Math.max(1, ...rows.map(a => a.inAnswered));
+  const cell = (a, key) => {
+    switch (key) {
+      case 'ext': return `<td><b>${esc(a.ext)}</b></td>`;
+      case 'name': return `<td>${state.canEdit ? `<input class="name-input" data-ext="${esc(a.ext)}" value="${esc(a.name)}" placeholder="নাম লিখুন">` : esc(a.name || '–')}</td>`;
+      case 'inAnswered': return `<td class="num"><div style="display:flex;align-items:center;gap:8px;justify-content:flex-end"><div class="bar"><span style="width:${a.inAnswered / maxIn * 100}%"></span></div><b>${a.inAnswered}</b></div></td>`;
+      case 'inAnswerRate': return `<td class="num">${a.inOffered ? `<span class="pill ${a.inAnswerRate >= .6 ? 'p-good' : a.inAnswerRate >= .3 ? 'p-warn' : 'p-bad'}">${pct(a.inAnswerRate)}</span>` : '–'}</td>`;
+      case 'inRejected': return `<td class="num">${a.inRejected ? `<span class="pill p-bad">${a.inRejected}</span>` : '0'}</td>`;
+      case 'dndMinutes': return `<td class="num">${a.inRejected ? fmtDur(a.dndMinutes * 60) : '–'}</td>`;
+      case 'totalTalk': case 'aht': return `<td class="num">${fmtDur(a[key])}</td>`;
+      case 'first': case 'last': return `<td>${a[key] || ''}</td>`;
+      default: return `<td class="num">${a[key] || 0}</td>`;
+    }
+  };
+  $('#agentTable').innerHTML = `<table><thead><tr>${COLS.map(([key, l, num]) => `<th class="${num ? 'num' : ''}" data-k="${key}">${l}${state.sort.k === key ? (d < 0 ? ' ▼' : ' ▲') : ''}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(a => `<tr>${COLS.map(([key]) => cell(a, key)).join('')}</tr>`).join('')}</tbody></table>`;
+  $('#agentTable').querySelectorAll('th').forEach(th => th.onclick = () => { const kk = th.dataset.k; state.sort = { k: kk, d: state.sort.k === kk ? -state.sort.d : -1 }; renderAgents(); });
+  $('#agentTable').querySelectorAll('.name-input').forEach(inp => inp.onchange = async () => {
+    state.agents[inp.dataset.ext] = inp.value.trim(); if (!state.agents[inp.dataset.ext]) delete state.agents[inp.dataset.ext];
+    await fetch('/api/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state.agents) });
+    toast('নাম সেভ হয়েছে'); render();
+  });
+}
+
+// ---- DND timeline
+function renderDnd() {
+  const list = state.data.agents.filter(a => a.inRejected > 0).sort((a, b) => b.inRejected - a.inRejected);
+  if (!list.length) { $('#dndTl').innerHTML = '<div class="empty" style="padding:30px">আজ কোনো DND / রিজেক্ট পাওয়া যায়নি 👍</div>'; return; }
+  const toMin = s => +s.slice(0, 2) * 60 + +s.slice(3, 5);
+  const all = state.data.agents.flatMap(a => a.events.map(e => toMin(e[0])));
+  const start = Math.floor(Math.min(...all) / 60) * 60, end = Math.ceil((Math.max(...all) + 1) / 60) * 60, span = end - start;
+  const X = m => ((m - start) / span * 100).toFixed(2) + '%';
+  let ticks = ''; for (let m = start; m <= end; m += 120) ticks += `<span style="position:absolute;left:${X(m)};transform:translateX(-50%)">${hourLbl(m / 60)}</span>`;
+  $('#dndTl').innerHTML = list.map(a => `<div class="tl-row"><div class="who">${a.name ? esc(a.name) : 'Ext ' + esc(a.ext)}<small>Ext ${esc(a.ext)} • ${a.inRejected} রিজেক্ট</small></div>
+    <div style="position:relative;height:26px;background:var(--surface-2);border-radius:6px">
+      ${a.dndWindows.map(w => `<div title="DND আনু. ${w.from} – ${w.to} (${w.n} কল)" style="position:absolute;top:3px;bottom:3px;left:${X(toMin(w.from))};width:max(4px,${(toMin(w.to) - toMin(w.from)) / span * 100}%);background:color-mix(in srgb,var(--series-3) 35%,transparent);border-radius:4px"></div>`).join('')}
+      ${a.events.filter(e => e[1] === 'r' || e[1] === 'a').map(e => `<div title="${e[0]} ${e[1] === 'r' ? 'রিজেক্ট' : 'রিসিভ'}" style="position:absolute;top:${e[1] === 'r' ? 9 : 2}px;left:${X(toMin(e[0]))};width:8px;height:8px;margin-left:-4px;border-radius:50%;background:${e[1] === 'r' ? 'var(--series-3)' : 'var(--series-1)'};border:1.5px solid var(--surface-1)"></div>`).join('')}
+    </div><div class="tot">${fmtDur(a.dndMinutes * 60)}</div></div>`).join('')
+    + `<div class="tl-row" style="border:0"><div></div><div style="position:relative;height:16px;font-size:11px;color:var(--text-muted)">${ticks}</div><div></div></div>`;
+}
+
+// ---- Lines
+function renderLines() {
+  $('#lines').innerHTML = state.data.lines.map(L => {
+    const rings = Object.entries(L.rings).sort((a, b) => b[1] - a[1]).map(([e, c]) => `${state.agents[e] ? esc(state.agents[e]) + ' ' : ''}(${esc(e)}): ${c}`).join(' • ');
+    const seg = (v, c) => v ? `<span style="flex:${v};background:${c}"></span>` : '';
+    return `<div style="padding:10px 0;border-bottom:1px solid var(--grid)">
+      <div style="display:flex;justify-content:space-between"><b>${esc(lineName(L.did))}</b><span style="color:var(--text-secondary)">${esc(L.did)}</span></div>
+      <div style="display:flex;gap:2px;height:10px;border-radius:4px;overflow:hidden;margin:8px 0">${seg(L.answered, 'var(--series-1)')}${seg(L.missed, 'var(--series-2)')}${seg(L.rejected, 'var(--series-3)')}</div>
+      <div style="font-size:12.5px">মোট <b>${L.total}</b> • রিসিভ <b>${L.answered}</b> (${pct(L.answered / L.total)}) • মিসড <b>${L.missed}</b> • DND/রিজেক্ট <b>${L.rejected}</b></div>
+      <div style="font-size:12px;color:var(--text-muted);margin-top:3px">রিং হয়েছে: ${rings || '–'}</div></div>`;
+  }).join('') || '<div class="empty">ডেটা নেই</div>';
+}
+
+// ---- Callbacks
+const CB = { pending: ['p-bad', 'কলব্যাক বাকি'], 'callback-tried': ['p-warn', 'চেষ্টা হয়েছে'], 'called-back': ['p-good', 'কলব্যাক হয়েছে'], 'got-through': ['p-info', 'পরে কানেক্ট হয়েছে'] };
+function renderCallbacks() {
+  const rows = state.data.missedCallers.filter(m => state.cbFilter === 'all' || m.status === state.cbFilter);
+  $('#cbCount').textContent = `${rows.length} জন কাস্টমার`;
+  $('#cbTable').innerHTML = rows.length ? `<table><thead><tr><th>কাস্টমার নম্বর</th><th>হটলাইন</th><th class="num">চেষ্টা</th><th class="num">মিসড</th><th>প্রথম মিস</th><th>শেষ চেষ্টা</th><th>অবস্থা</th><th>কলব্যাক করেছে</th><th class="num">কত পরে</th></tr></thead><tbody>
+    ${rows.map(m => `<tr><td><b>${esc(m.number)}</b></td><td>${esc(lineName(m.line))}</td><td class="num">${m.attempts}</td><td class="num">${m.missed}</td><td>${m.firstMiss}</td><td>${m.lastTry}</td>
+      <td><span class="pill ${CB[m.status][0]}">${CB[m.status][1]}</span></td><td>${m.callbackBy ? agentLabel(m.callbackBy) + ' • ' + m.callbackAt : ''}</td><td class="num">${m.callbackDelayMin != null ? fmtDur(m.callbackDelayMin * 60) : ''}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="empty" style="padding:30px">এই ঘরে কেউ নেই</div>';
+}
+
+// ---- Incoming log
+const RES = { answered: ['p-good', 'রিসিভ'], missed: ['p-warn', 'মিসড'], rejected: ['p-bad', 'DND/রিজেক্ট'] };
+function renderLog() {
+  const q = state.logQ.trim().toLowerCase();
+  const rows = state.data.incomingLog.filter(c => (state.logF === 'all' || c.result === state.logF) && (!q || (c.number + ' ' + c.by + ' ' + (state.agents[c.by] || '')).toLowerCase().includes(q)));
+  $('#logTable').innerHTML = `<table><thead><tr><th>সময়</th><th>কাস্টমার</th><th>হটলাইন</th><th>রিং গ্রুপ</th><th>ফলাফল</th><th>এক্সটেনশন</th><th class="num">টক টাইম</th></tr></thead><tbody>
+    ${rows.slice(0, 600).map(c => `<tr><td>${c.time}</td><td>${esc(c.number)}</td><td>${esc(lineName(c.line))}</td><td>${esc(c.ringGroup)}</td><td><span class="pill ${RES[c.result][0]}">${RES[c.result][1]}</span></td><td>${c.by ? c.by.split(', ').map(agentLabel).join(', ') : ''}</td><td class="num">${c.talk ? fmtDur(c.talk) : ''}</td></tr>`).join('')}</tbody></table>`;
+}
+
+// ---- Upload (button + drag & drop)
+async function upload(files) {
+  if (!state.canEdit) return toast('ফাইল শুধু মূল কম্পিউটার থেকে দেওয়া যাবে');
+  let added = 0;
+  for (const f of files) { const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: await f.text() }).then(r => r.json()); added += r.added || 0; }
+  toast(`${added} টা নতুন কল রেকর্ড যোগ হয়েছে`); await loadDays(state.day);
+}
+$('#file').onchange = e => upload([...e.target.files]);
+let dragN = 0;
+addEventListener('dragenter', e => { e.preventDefault(); if (!state.canEdit) return; dragN++; $('#drop').style.display = 'grid'; });
+addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; $('#drop').style.display = 'none'; } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); dragN = 0; $('#drop').style.display = 'none'; upload([...e.dataTransfer.files].filter(f => /\.csv$/i.test(f.name))); });
+$('#daySel').onchange = e => { state.day = e.target.value; history.replaceState(null, '', '?day=' + state.day); loadDay(); };
+$('#refresh').onclick = async () => {
+  const b = $('#refresh'); b.disabled = true; b.textContent = '⟳ আনছে…';
+  try { if (state.canEdit) { const r = await fetch('/api/sync-now').then(r => r.json()); toast(r.ok ? 'Issabel থেকে নতুন ডেটা আনা হয়েছে ✓' : 'সিঙ্ক হয়নি: ' + r.error); } await loadDays(state.day); }
+  finally { b.disabled = false; b.textContent = '⟳ Refresh'; }
+};
+$('#shareBtn').onclick = async () => { const u = state.share?.url; if (!u) return; try { await navigator.clipboard.writeText(u); toast('লিঙ্ক কপি হয়েছে: ' + u); } catch { prompt('এই লিঙ্কটা কপি করে সবাইকে দিন:', u); } };
+addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(() => state.data && render(), 200); });
+// Auto refresh every 60 s (picks up newly downloaded CSVs)
+setInterval(() => { if (!document.hidden && !document.activeElement?.matches('input')) loadDays(state.day).catch(() => {}); }, 60_000);
+loadDays().catch(e => { if (state.data) return; $('#app').innerHTML = `<div class="card empty">সার্ভারের সাথে যোগাযোগ হচ্ছে না: ${esc(e.message)}</div>`; $('#liveText').textContent = 'Offline'; });
+</script>
+</body>
+</html>

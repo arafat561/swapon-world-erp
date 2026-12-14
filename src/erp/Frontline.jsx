@@ -271,6 +271,21 @@ function ShiftCompare() {
 }
 
 // =========================================================================
+// LIVE CALL REPORT (Issabel CDR) — page served from /callcenter/
+// =========================================================================
+function CallCenterLive() {
+  return (
+    <Card style={{ padding: 0, overflow: 'hidden' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderBottom: '1px solid var(--line, #e5e7eb)' }}>
+        <b>📞 লাইভ কল রিপোর্ট (Issabel)</b>
+        <a href="/callcenter/index.html" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">নতুন ট্যাবে খুলুন ↗</a>
+      </div>
+      <iframe title="Call Center Dashboard" src="/callcenter/index.html?embed=1" style={{ width: '100%', height: 'calc(100vh - 220px)', minHeight: 640, border: 0, display: 'block' }} />
+    </Card>
+  );
+}
+
+// =========================================================================
 // CALL CENTER TEAM LEADER (Morning / Evening)
 // =========================================================================
 export function CallCenterLeader({ shift }) {
@@ -289,11 +304,13 @@ export function CallCenterLeader({ shift }) {
       <AssignedInbox role={deptId} />
       <MiniTabs value={tab} onChange={setTab} tabs={[
         { id: 'followup', label: '১৫-ধাপ ফলো-আপ', icon: ClipboardList },
+        { id: 'calls', label: 'কল রিপোর্ট', icon: Phone },
         { id: 'sales', label: 'সেলস রিপোর্ট', icon: TrendingUp },
         { id: 'entry', label: 'সেলস এন্ট্রি', icon: Package },
         { id: 'tasks', label: 'কাজ', icon: AlertTriangle },
       ]} />
       {tab === 'followup' && <FollowUpChecklist scope={def.scope} listKey={def.key} defaults={def.defaults} withTime title={`${shift} শিফট — ঘণ্টাভিত্তিক ফলো-আপ`} sub="প্রতিটি ধাপের পাশে সময় আছে — সময়মতো 'ফলো-আপ' বাটনে ক্লিক করুন, প্রয়োজনে নোট লিখুন" />}
+      {tab === 'calls' && <CallCenterLive />}
       {tab === 'sales' && <SalesBoard shift={shift} />}
       {tab === 'entry' && <RecordManager col="cc_sales" title={`${shift} শিফট — সেলস এন্ট্রি`} sub="প্রতিজন সেলস পারসনের প্ল্যাটফর্ম অনুযায়ী সেল লিখুন" icon={Package} addLabel="সেলস যোগ করুন" startOpen
         filterFn={r => r.shift === shift} defaults={{ shift }} fields={salesFields(agentsKey, agentsDefault, true)} />}

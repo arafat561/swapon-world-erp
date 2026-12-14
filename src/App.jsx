@@ -941,7 +941,10 @@ export default function App() {
   const fetchAllRows = async (table, orderCol) => {
     const out = [];
     for (let from = 0; from < 50000; from += 1000) {
-      const { data, error } = await supabase.from(table).select('*').order(orderCol, { ascending: false }).range(from, from + 999);
+      let q = supabase.from(table).select('*');
+      // Call-center reports are large, encrypted rows read only by /callcenter — skip them here
+      if (table === 'tasks') q = q.or('role.is.null,role.neq.rec:cc_day');
+      const { data, error } = await q.order(orderCol, { ascending: false }).range(from, from + 999);
       if (error) { if (from === 0) return null; break; }
       out.push(...data);
       if (data.length < 1000) break;
