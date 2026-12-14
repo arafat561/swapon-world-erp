@@ -237,7 +237,8 @@ function render() {
     <div class="toolbar"><select id="cbFilter">
       <option value="pending">কলব্যাক বাকি</option><option value="callback-tried">কলব্যাক চেষ্টা হয়েছে, কানেক্ট হয়নি</option>
       <option value="called-back">কলব্যাক হয়েছে</option><option value="got-through">পরে নিজেই কল করে কানেক্ট হয়েছে</option><option value="all">সব</option></select>
-      <span class="sub" style="margin:0" id="cbCount"></span></div>
+      <span class="sub" style="margin:0" id="cbCount"></span>
+      <button id="cbCsv" style="margin-left:auto;font:inherit;font-weight:600;padding:7px 14px;border-radius:8px;border:0;background:var(--series-1);color:#fff;cursor:pointer" title="এই তালিকা Excel/CSV ফাইলে নামান — কল সেন্টারের কাউকে দিলে সে ধরে ধরে ফোন করতে পারবে">⬇ কল লিস্ট CSV ডাউনলোড</button></div>
     <div class="scroll" id="cbTable"></div></div>
   <div class="card section"><h2>ইনকামিং কল লগ</h2>
     <div class="toolbar"><input id="logQ" placeholder="নম্বর / এক্সটেনশন খুঁজুন…" value="${esc(state.logQ)}">
@@ -248,6 +249,7 @@ function render() {
 
   $('#cbFilter').value = state.cbFilter; $('#logF').value = state.logF;
   $('#cbFilter').onchange = e => { state.cbFilter = e.target.value; renderCallbacks(); };
+  $('#cbCsv').onclick = downloadCallbackCsv;
   $('#logQ').oninput = e => { state.logQ = e.target.value; renderLog(); };
   $('#logF').onchange = e => { state.logF = e.target.value; renderLog(); };
   stackChart('#chartIn', d.hours, [['inAnswered', 'var(--series-1)', 'রিসিভ'], ['inMissed', 'var(--series-2)', 'মিসড'], ['inRejected', 'var(--series-3)', 'DND / রিজেক্ট']]);
@@ -358,6 +360,23 @@ function renderLines() {
 }
 
 // ---- Callbacks
+function downloadCallbackCsv() {
+  const rows = state.data.missedCallers.filter(m => state.cbFilter === 'all' || m.status === state.cbFilter)
+    .slice().sort((x, y) => (y.missed - x.missed) || String(x.firstMiss).localeCompare(String(y.firstMiss)));
+  if (!rows.length) return toast('এই তালিকায় কেউ নেই');
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const phone = v => '"=""' + String(v ?? '').replace(/"/g, '') + '"""'; // keeps the leading 0 in Excel
+  const head = ['ক্রম', 'কাস্টমার নম্বর', 'হটলাইন', 'মোট চেষ্টা', 'মিসড', 'প্রথম মিস', 'শেষ চেষ্টা', 'অবস্থা', 'আগে কলব্যাক করেছে', 'কল দিয়েছেন (নাম)', 'ফলাফল (ধরেছে / ধরেনি / বন্ধ)', 'মন্তব্য / অর্ডার'];
+  const lines = [head.map(q).join(',')].concat(rows.map((m, i) => [
+    q(i + 1), phone(m.number), q(lineName(m.line)), q(m.attempts), q(m.missed), q(m.firstMiss), q(m.lastTry), q(CB[m.status][1]),
+    q(m.callbackBy ? (state.agents[m.callbackBy] || 'Ext ' + m.callbackBy) + ' • ' + m.callbackAt : ''), q(''), q(''), q('')
+  ].join(',')));
+  const label = { pending: 'callback-baki', 'callback-tried': 'callback-tried', 'called-back': 'called-back', 'got-through': 'got-through', all: 'all-missed' }[state.cbFilter] || 'list';
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = label + '-' + state.day + '.csv';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast(rows.length + ' জন কাস্টমারের কল লিস্ট ডাউনলোড হয়েছে ✓');
+}
 const CB = { pending: ['p-bad', 'কলব্যাক বাকি'], 'callback-tried': ['p-warn', 'চেষ্টা হয়েছে'], 'called-back': ['p-good', 'কলব্যাক হয়েছে'], 'got-through': ['p-info', 'পরে কানেক্ট হয়েছে'] };
 function renderCallbacks() {
   const rows = state.data.missedCallers.filter(m => state.cbFilter === 'all' || m.status === state.cbFilter);
