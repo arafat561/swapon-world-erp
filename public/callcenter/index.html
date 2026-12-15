@@ -161,6 +161,7 @@ async function loadDays(keepDay) {
   const sel = $('#daySel');
   sel.innerHTML = list.map(d => `<option value="${d}">${new Date(d + 'T00:00').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</option>`).join('');
   if (!list.length) { $('#app').innerHTML = '<div class="card empty"><h2>এখনো কোনো রিপোর্ট আপলোড হয়নি</h2><p>অফিসের ল্যাপটপে ড্যাশবোর্ড চালু হলে রিপোর্ট নিজে থেকেই এখানে চলে আসবে।</p></div>'; return; }
+  state.latestDay = list[0];
   const want = new URLSearchParams(location.search).get('day');
   state.day = (keepDay && list.includes(keepDay)) ? keepDay : (want && list.includes(want)) ? want : list[0];
   sel.value = state.day;
@@ -178,7 +179,15 @@ async function loadDay() {
   const at = new Date(d.syncedAt), ageMin = (Date.now() - at) / 60000;
   const t = at.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const dot = document.querySelector('#live .dot');
-  const isToday = state.day === new Date().toLocaleDateString('en-CA');
+  const today = new Date().toLocaleDateString('en-CA');
+  const isToday = state.day === today;
+  if (state.latestDay !== today) {
+    const ban = document.createElement('div');
+    ban.className = 'card';
+    ban.style.cssText = 'border-color:var(--warn);background:var(--warn-bg);color:var(--warn);font-weight:600;margin-bottom:14px';
+    ban.textContent = '⚠️ আজকের (' + new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ') ডেটা এখনো আসেনি — অফিসের ল্যাপটপ বন্ধ বা ঘুমিয়ে (sleep) আছে। ল্যাপটপ চালু হলেই নিজে থেকে আপডেট হবে। নিচে শেষ পাওয়া দিনের রিপোর্ট।';
+    $('#app').prepend(ban);
+  }
   if (!isToday || ageMin < 10) { $('#liveText').textContent = 'শেষ আপডেট ' + t; dot.style.background = '#22c55e'; $('#live').title = 'অফিসের ল্যাপটপ চালু থাকলে প্রতি ৩ মিনিটে আপডেট হয়'; }
   else { $('#liveText').textContent = 'শেষ আপডেট ' + t + ' (অফিসের ল্যাপটপ বন্ধ / সিঙ্ক হচ্ছে না)'; dot.style.background = '#f59e0b'; $('#live').title = 'অফিসের ল্যাপটপে ড্যাশবোর্ড চালু হলে আবার আপডেট হবে'; }
 }
