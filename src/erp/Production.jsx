@@ -10,7 +10,8 @@ import {
 import { SW_CATS, SR_CATS, STORE_ITEM_TYPES, FABRIC_CATEGORIES, FABRIC_UNITS } from './defs.js';
 import { parseProd, prodSum } from './metrics.js';
 import { ReportCenter } from './Reports.jsx';
-import { ProcessPlan, Subcontract, Purchases, WarehouseSend, FabricMonthReport, processSummary, FAC_PRODUCTS } from './Factory2.jsx';
+import { ProcessPlan, Subcontract, Purchases, FabricMonthReport, processSummary, FAC_PRODUCTS } from './Factory2.jsx';
+import { WarehouseSend } from './Stock.jsx';
 import { Scissors, Truck, ShoppingBag, Send } from 'lucide-react';
 import { FileText } from 'lucide-react';
 

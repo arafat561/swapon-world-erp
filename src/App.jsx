@@ -8,7 +8,8 @@ import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDes
 import { FactoryManager, FabricStock } from './erp/Production.jsx';
 import SeniorAccounts from './erp/Accounts.jsx';
 import { TodayScore, GAME_CSS, GAME_DEPTS } from './erp/Gamify.jsx';
-import { WarehouseDesk, FACTORY2_CSS } from './erp/Factory2.jsx';
+import { FACTORY2_CSS } from './erp/Factory2.jsx';
+import { WarehouseDesk, STOCK_CSS } from './erp/Stock.jsx';
 
 // Departments allowed to send tasks to other departments
 const ASSIGNER_IDS = ['dashboard', 'manager', 'head_sales', 'creative_it', 'admin', 'cc_coordinator'];
@@ -94,7 +95,7 @@ const USERS = [
   { id: 'orders', username: 'orders', pwHash: '3924ca95f26ccd78db0e6632922352d45a327de8e398d3e88187dd568da71243', name: 'Order Management', title: 'অর্ডার, কুরিয়ার ও ডেলিভারি ট্র্যাকিং', icon: ShoppingCart, isBoss: false },
   { id: 'factory', username: 'factory', pwHash: 'c361effb0fbc11c950d3b8d528fd5cb09630e94e523a6ff70987e16b461d5c75', name: 'Factory Manager', title: "Swapon's World & Stone Rose Production", icon: Factory, isBoss: false },
   { id: 'fabric_stock', username: 'fabric', pwHash: '73d4fc8b77487466049eaf0bff31db6904eac20245ef3f41ad308648705a52ad', name: 'Fabric Stock Entry', title: 'Cloth Inventory, Cost & Shortage Ledger', icon: Layers, isBoss: false },
-  { id: 'warehouse', username: 'warehouse', pwHash: '9c53c011f1505ac6a7bd646b2cf45bf2e332354f6b3b2db3bbaa78fe03bd1ea6', name: 'Warehouse', title: 'Receive from Factory, Shop Dispatch & Stock', icon: Warehouse, isBoss: false },
+  { id: 'warehouse', username: 'warehouse', pwHash: '9c53c011f1505ac6a7bd646b2cf45bf2e332354f6b3b2db3bbaa78fe03bd1ea6', name: 'Warehouse', title: 'Receive, Online Sale, Return & Size-wise Stock', icon: Warehouse, isBoss: false },
 ];
 
 const DEPT_GROUPS = [
@@ -942,8 +943,9 @@ export default function App() {
     const out = [];
     for (let from = 0; from < 50000; from += 1000) {
       let q = supabase.from(table).select('*');
-      // Call-center reports are large, encrypted rows read only by /callcenter — skip them here
-      if (table === 'tasks') q = q.or('role.is.null,role.neq.rec:cc_day');
+      // Call-center reports are large, encrypted rows read only by /callcenter — skip them here.
+      // Warehouse entries grow by hundreds a day, so fetchStockRows reads those separately.
+      if (table === 'tasks') q = q.or('role.is.null,and(role.neq.rec:cc_day,role.not.like.rec:wh_*)');
       const { data, error } = await q.order(orderCol, { ascending: false }).range(from, from + 999);
       if (error) { if (from === 0) return null; break; }
       out.push(...data);
@@ -952,15 +954,43 @@ export default function App() {
     return out;
   };
 
+  // Warehouse stock entries: the 20-second refresh asks only for new rows, and every
+  // 15th refresh (about 5 minutes) reads everything again to pick up deleted or edited ones.
+  const stockRows = useRef({ max: 0, polls: 0 });
+  const fetchStockRows = async (silent) => {
+    const c = stockRows.current;
+    const full = !silent || !c.max || (c.polls += 1) % 15 === 0;
+    const out = [];
+    let after = full ? 0 : c.max;
+    for (;;) {
+      const { data, error } = await supabase.from('tasks').select('*').like('role', 'rec:wh_%').gt('id', after).order('id', { ascending: true }).limit(1000);
+      if (error) return null; // a half-read list would show wrong stock
+      out.push(...data);
+      if (data.length < 1000) break;
+      after = data[data.length - 1].id;
+    }
+    return { full, rows: out };
+  };
+
   const fetchAllData = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [taskData, prodData, fabData] = await Promise.all([
+      const [taskData, stockData, prodData, fabData] = await Promise.all([
         fetchAllRows('tasks', 'id'),
+        fetchStockRows(silent),
         fetchAllRows('factory_production', 'created_at'),
         fetchAllRows('fabric_stock', 'created_at'),
       ]);
-      if (taskData) setTasks(taskData);
+      const isStock = (t) => typeof t.role === 'string' && t.role.startsWith('rec:wh_');
+      if (stockData) stockRows.current.max = stockData.rows.reduce((m, r) => Math.max(m, r.id), stockData.full ? 0 : stockRows.current.max);
+      setTasks(prev => {
+        const others = taskData || prev.filter(t => !isStock(t));
+        const had = prev.filter(isStock);
+        const fresh = stockData ? stockData.rows : [];
+        const ids = new Set(fresh.map(r => r.id));
+        const stock = !stockData ? had : stockData.full ? fresh : [...fresh, ...had.filter(r => !ids.has(r.id))];
+        return [...others, ...stock].sort((a, b) => b.id - a.id);
+      });
       if (prodData) setFactoryList(prodData);
       if (fabData) setFabricList(fabData);
       if (!silent) {
@@ -1271,6 +1301,7 @@ export default function App() {
     try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
     setCurrentUser(null);
     setTasks([]);
+    stockRows.current = { max: 0, polls: 0 };
   };
 
   // Restore a session after page refresh (valid 12 hours, and only while the password is unchanged)
@@ -2032,7 +2063,7 @@ export default function App() {
   return (
     <ERPContext.Provider value={erpCtx}>
     <div className="app-shell">
-      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + FACTORY2_CSS + THEME_CSS}</style>
+      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + FACTORY2_CSS + STOCK_CSS + THEME_CSS}</style>
 
       {/* SIDEBAR */}
       <aside className="sidebar">

@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
 import {
-  Lock, Scissors, Truck, ShoppingBag, Warehouse, PackageCheck, Store, Scale, Target, Send, Check, BarChart3, ClipboardCheck, Boxes, AlertTriangle
+  Lock, Scissors, Truck, ShoppingBag, PackageCheck, Scale, Target, BarChart3, ClipboardCheck, AlertTriangle
 } from 'lucide-react';
 import {
-  useERP, Card, SectionHead, Kpi, Progress, PageHead, MiniTabs, Bars, HBars, RecordManager, AssignedInbox, NoticeBoard,
+  useERP, Card, SectionHead, Kpi, Progress, Bars, RecordManager,
   num, fmtNum, money, pct, shiftDate, downloadCsv
 } from './core.jsx';
 import { Ring } from './Gamify.jsx';
 
 // Editable option lists (the user can add more from any dropdown → "➕ নতুন যোগ করুন")
-export const FAC_PRODUCTS = ['শার্ট', 'জ্যাকেট', 'ট্রাউজার', 'পাঞ্জাবি', 'টি-শার্ট', 'হুডি', 'কামিজ', 'ধুতি'];
+export const FAC_PRODUCTS = ['পাঞ্জাবি', 'ট্রাউজার', 'পলো', 'শার্ট', 'ট্র্যাকস্যুট', 'জগার্স', 'জ্যাকেট', 'টি-শার্ট', 'সোয়েটশার্ট', 'হুডি', 'কামিজ', 'ধুতি'];
 export const FAC_PROCESSES = ['সেলাই', 'ফিনিশিং', 'প্রিন্ট'];
 export const FAC_PURCHASE_TYPES = ['রেগুলার বাটন', 'স্ন্যাপ বাটন', 'সুতা', 'জিপার', 'লেবেল / ট্যাগ', 'প্যাকেট / পলি', 'ইলাস্টিক', 'ইন্টারলাইনিং', 'অন্যান্য'];
 export const FAC_COLORS = ['সাদা', 'কালো', 'নেভি', 'অফ হোয়াইট', 'গোল্ডেন', 'সিলভার', 'ব্রাউন', 'মেরুন', 'গ্রে', 'স্বচ্ছ'];
@@ -247,177 +247,7 @@ export function Purchases() {
   );
 }
 
-// =========================================================================
-// 4) WAREHOUSE FLOW — factory sends → warehouse receives → shops
-// =========================================================================
-export function useWarehouse() {
-  const { getRecords } = useERP();
-  const sends = getRecords('wh_send');
-  const recv = getRecords('wh_receive');
-  const disp = getRecords('wh_dispatch');
-  const recvOf = (id) => recv.filter(r => r.sendId === id).reduce((a, r) => a + num(r.qtyReceived), 0);
-  const statusOf = (s) => {
-    const got = recvOf(s._id);
-    if (!recv.some(r => r.sendId === s._id)) return ['রিসিভের অপেক্ষায়', 'amber'];
-    if (got === num(s.qty)) return ['পুরো রিসিভ ✓', 'green'];
-    if (got < num(s.qty)) return [`কম এসেছে (${fmtNum(num(s.qty) - got)})`, 'red'];
-    return [`বেশি এসেছে (${fmtNum(got - num(s.qty))})`, 'purple'];
-  };
-  const pending = sends.filter(s => !recv.some(r => r.sendId === s._id));
-  // per code reconciliation
-  const codes = {};
-  const row = (code, product) => {
-    const k = code || '—';
-    if (!codes[k]) codes[k] = { code: k, product: product || '', sent: 0, received: 0, out: 0, shops: {} };
-    if (product && !codes[k].product) codes[k].product = product;
-    return codes[k];
-  };
-  sends.forEach(s => { row(s.code, s.product).sent += num(s.qty); });
-  recv.forEach(r => { row(r.code, r.product).received += num(r.qtyReceived); });
-  disp.forEach(d => { const x = row(d.code, d.product); x.out += num(d.qty); x.shops[d.shop || '—'] = (x.shops[d.shop || '—'] || 0) + num(d.qty); });
-  const codeRows = Object.values(codes).map(r => ({ ...r, stock: r.received - r.out, diff: r.received - r.sent })).sort((a, b) => b.stock - a.stock);
-  return { sends, recv, disp, recvOf, statusOf, pending, codeRows };
-}
-
-export function StockReconcile() {
-  const { codeRows } = useWarehouse();
-  return (
-    <Card>
-      <SectionHead icon={Scale} title="কোড অনুযায়ী স্টক মিলানো" sub="ফ্যাক্টরি পাঠিয়েছে → ওয়্যারহাউস পেয়েছে → শপে গেছে → এখন ওয়্যারহাউসে আছে"
-        right={<button type="button" className="btn btn-ghost btn-sm" onClick={() => downloadCsv('stock-reconcile.csv', ['Code', 'Product', 'Factory sent', 'Warehouse received', 'Difference', 'To shops', 'Warehouse stock', 'Shops'], codeRows.map(r => [r.code, r.product, r.sent, r.received, r.diff, r.out, r.stock, Object.entries(r.shops).map(([s, q]) => `${s}:${q}`).join(' | ')]))}>CSV</button>} />
-      <div className="table-wrap" style={{ maxHeight: 520, overflowY: 'auto' }}>
-        <table className="erp-table">
-          <thead><tr><th>কোড</th><th>প্রোডাক্ট</th><th className="num">ফ্যাক্টরি পাঠিয়েছে</th><th className="num">ওয়্যারহাউস পেয়েছে</th><th className="num">পার্থক্য</th><th className="num">শপে গেছে</th><th className="num">ওয়্যারহাউসে আছে</th><th>কোন শপে কত</th></tr></thead>
-          <tbody>{codeRows.length === 0 ? <tr><td colSpan={8} className="empty">এখনও কোনো মাল পাঠানো হয়নি</td></tr> : codeRows.map(r => (
-            <tr key={r.code}>
-              <td style={{ fontWeight: 800 }}>{r.code}</td><td>{r.product}</td>
-              <td className="num">{fmtNum(r.sent)}</td><td className="num">{fmtNum(r.received)}</td>
-              <td className="num" style={{ fontWeight: 800, color: r.diff === 0 ? 'var(--green)' : 'var(--red)' }}>{r.diff === 0 ? '✓ মিলেছে' : (r.diff > 0 ? `+${fmtNum(r.diff)}` : fmtNum(r.diff))}</td>
-              <td className="num">{fmtNum(r.out)}</td>
-              <td className="num" style={{ fontWeight: 800, color: r.stock > 0 ? 'var(--primary)' : 'var(--muted)' }}>{fmtNum(r.stock)}</td>
-              <td style={{ fontSize: 12 }}>{Object.entries(r.shops).map(([s, q]) => <span key={s} className="badge gray" style={{ marginRight: 4 }}>{s}: {fmtNum(q)}</span>)}</td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
-    </Card>
-  );
-}
-
-// Factory side: send finished pieces to the warehouse
-export function WarehouseSend() {
-  const { statusOf, recvOf } = useWarehouse();
-  return (
-    <>
-      <RecordManager col="wh_send" title="ওয়্যারহাউসে পাঠানো" sub="কোন কোডের কত পিস ওয়্যারহাউসে পাঠালেন — ওয়্যারহাউস রিসিভ করলে স্ট্যাটাস নিজে বদলাবে" icon={Send} addLabel="ওয়্যারহাউসে পাঠালাম" dateMode="month" locked
-        fields={[
-          { key: 'date', label: 'তারিখ', type: 'date', required: true },
-          { key: 'code', label: 'কোড', required: true, strong: true },
-          { key: 'product', label: 'প্রোডাক্ট', type: 'select', options: FAC_PRODUCTS, optionsKey: 'fac_products', required: true },
-          { key: 'qty', label: 'পাঠানো (পিস)', type: 'number', required: true },
-          { key: 'got', label: 'রিসিভ হয়েছে', computed: r => recvOf(r._id), render: v => fmtNum(v) },
-          { key: 'st', label: 'স্ট্যাটাস', computed: r => statusOf(r)[0], render: (v, r) => <span className={`badge ${statusOf(r)[1]}`}>{v}</span> },
-          { key: 'note', label: 'নোট / কার্টন নম্বর' },
-        ]} />
-      <StockReconcile />
-    </>
-  );
-}
-
-// =========================================================================
-// WAREHOUSE PAGE (own login)
-// =========================================================================
-function ReceiveBox({ s }) {
-  const { addRecord, notify, currentUser, workDate } = useERP();
-  const [q, setQ] = useState(String(s.qty));
-  const [note, setNote] = useState('');
-  return (
-    <div className="x-recv">
-      <div style={{ minWidth: 0 }}>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
-          <span className="badge blue">কোড {s.code}</span><span className="badge gray">{s.product}</span><span className="badge gray">পাঠানো {s.date}</span>
-        </div>
-        <div style={{ fontWeight: 800, fontSize: 15 }}>ফ্যাক্টরি পাঠিয়েছে <span style={{ fontFamily: 'var(--font-num)' }}>{fmtNum(s.qty)}</span> পিস{s.note ? <span style={{ fontWeight: 500, color: 'var(--muted)', fontSize: 12.5 }}> • {s.note}</span> : null}</div>
-      </div>
-      <form className="x-recv-form" onSubmit={async e => {
-        e.preventDefault();
-        if (!window.confirm(`কোড ${s.code}: ${fmtNum(q)} পিস রিসিভ হিসেবে সেভ করবেন? পরে বদলানো যাবে না।`)) return;
-        const ok = await addRecord('wh_receive', { sendId: s._id, date: workDate, code: s.code, product: s.product, qtySent: num(s.qty), qtyReceived: num(q), note, by: currentUser.name });
-        if (ok) notify(`কোড ${s.code}: ${fmtNum(q)} পিস রিসিভ হয়েছে ✓`, 'ok');
-      }}>
-        <label className="field"><span>পেয়েছি (পিস)</span><input className="input" type="number" required value={q} onChange={e => setQ(e.target.value)} /></label>
-        <label className="field"><span>মন্তব্য</span><input className="input" value={note} onChange={e => setNote(e.target.value)} placeholder="যেমন: ২ পিস ড্যামেজ" /></label>
-        <button type="submit" className="btn btn-primary"><Check size={15} /> রিসিভ করলাম</button>
-      </form>
-    </div>
-  );
-}
-
-export function WarehouseDesk() {
-  const { workDate } = useERP();
-  const w = useWarehouse();
-  const [tab, setTab] = useState('receive');
-  const recvToday = w.recv.filter(r => r.date === workDate).reduce((a, r) => a + num(r.qtyReceived), 0);
-  const outToday = w.disp.filter(r => r.date === workDate).reduce((a, r) => a + num(r.qty), 0);
-  const stock = w.codeRows.reduce((a, r) => a + r.stock, 0);
-  const mism = w.codeRows.filter(r => r.diff !== 0 && r.received > 0).length;
-  const shopRows = Object.entries(w.disp.filter(d => (d.date || '').slice(0, 7) === workDate.slice(0, 7)).reduce((m, d) => { m[d.shop || '—'] = (m[d.shop || '—'] || 0) + num(d.qty); return m; }, {})).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
-  return (
-    <div>
-      <PageHead icon={Warehouse} title="Warehouse — রিসিভ, শপে পাঠানো ও স্টক" sub="ফ্যাক্টরির পাঠানো মাল রিসিভ করুন, শপে পাঠান, কোড অনুযায়ী স্টক মিলান" />
-      <NoticeBoard />
-      <AssignedInbox role="warehouse" />
-      <div className="x-kpis">
-        <Kpi tone="amber" icon={Truck} label="রিসিভের অপেক্ষায়" value={`${w.pending.length} চালান`} sub={`${fmtNum(w.pending.reduce((a, s) => a + num(s.qty), 0))} পিস`} onClick={() => setTab('receive')} />
-        <Kpi tone="green" icon={PackageCheck} label="আজ রিসিভ" value={`${fmtNum(recvToday)} পিস`} />
-        <Kpi tone="blue" icon={Store} label="আজ শপে গেছে" value={`${fmtNum(outToday)} পিস`} onClick={() => setTab('shop')} />
-        <Kpi tone="indigo" icon={Boxes} label="ওয়্যারহাউসে এখন" value={`${fmtNum(stock)} পিস`} sub={`${w.codeRows.filter(r => r.stock > 0).length} কোড`} onClick={() => setTab('stock')} />
-        <Kpi tone="red" icon={AlertTriangle} label="গরমিল কোড" value={mism} sub="পাঠানো ≠ পাওয়া" onClick={() => setTab('stock')} />
-      </div>
-      <MiniTabs value={tab} onChange={setTab} tabs={[
-        { id: 'receive', label: 'রিসিভ করুন', icon: PackageCheck, count: w.pending.length },
-        { id: 'shop', label: 'শপে পাঠানো', icon: Store },
-        { id: 'stock', label: 'স্টক ও মিলানো', icon: Scale },
-        { id: 'history', label: 'রিসিভ হিস্ট্রি', icon: ClipboardCheck },
-      ]} />
-      {tab === 'receive' && (
-        <Card>
-          <SectionHead icon={PackageCheck} title="ফ্যাক্টরি থেকে আসা মাল" sub="গুনে দেখে যত পিস পেয়েছেন লিখে 'রিসিভ করলাম' চাপুন — ফ্যাক্টরি সাথে সাথে দেখতে পাবে" />
-          {w.pending.length === 0 ? <div className="x-empty">সব চালান রিসিভ করা হয়েছে ✓</div> : w.pending.map(s => <ReceiveBox key={s._id} s={s} />)}
-        </Card>
-      )}
-      {tab === 'shop' && (
-        <>
-          {shopRows.length > 0 && <Card><SectionHead icon={Store} title="এই মাসে কোন শপে কত পিস গেছে" /><HBars rows={shopRows} valueFmt={v => `${fmtNum(v)} পিস`} /></Card>}
-          <RecordManager col="wh_dispatch" title="শপে / হেড অফিসে পাঠানো" sub="কে নিয়ে গেল, কোথায় গেল, কত পিস — নতুন শপ হলে ড্রপডাউনে '➕ নতুন যোগ করুন'" icon={Store} addLabel="শপে পাঠালাম" dateMode="month" locked
-            fields={[
-              { key: 'date', label: 'তারিখ', type: 'date', required: true },
-              { key: 'code', label: 'কোড', type: 'select', options: w.codeRows.filter(r => r.stock > 0).map(r => r.code), required: true, strong: true },
-              { key: 'product', label: 'প্রোডাক্ট', type: 'select', options: FAC_PRODUCTS, optionsKey: 'fac_products' },
-              { key: 'qty', label: 'পিস', type: 'number', required: true },
-              { key: 'shop', label: 'কোথায় গেল', type: 'select', options: WH_SHOPS, optionsKey: 'wh_shops', required: true },
-              { key: 'takenBy', label: 'কে নিয়ে গেল' },
-              { key: 'remarks', label: 'রিমার্কস' },
-            ]} />
-        </>
-      )}
-      {tab === 'stock' && <StockReconcile />}
-      {tab === 'history' && (
-        <RecordManager col="wh_receive" title="রিসিভ হিস্ট্রি" icon={ClipboardCheck} canEdit={false} dateMode="month"
-          fields={[
-            { key: 'date', label: 'রিসিভের তারিখ', type: 'date' },
-            { key: 'code', label: 'কোড', strong: true },
-            { key: 'product', label: 'প্রোডাক্ট' },
-            { key: 'qtySent', label: 'পাঠানো', type: 'number' },
-            { key: 'qtyReceived', label: 'পেয়েছি', type: 'number' },
-            { key: 'diff', label: 'পার্থক্য', computed: r => num(r.qtyReceived) - num(r.qtySent), render: v => <b style={{ color: v === 0 ? 'var(--green)' : 'var(--red)' }}>{v === 0 ? '✓' : fmtNum(v)}</b> },
-            { key: 'by', label: 'রিসিভ করেছেন' },
-            { key: 'note', label: 'মন্তব্য' },
-          ]} />
-      )}
-    </div>
-  );
-}
+// 4) Warehouse flow (send, receive, sale, return, stock) lives in Stock.jsx
 
 export const FACTORY2_CSS = `
   .x-proc-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 22px; align-items: center; margin-bottom: 18px; border-radius: 20px; padding: 18px 20px; background: linear-gradient(120deg, #fff, #F5F8FF 60%, #EEF6FF); border: 1px solid #DCE6F7; box-shadow: var(--shadow), var(--bevel); animation: x-rise .45s ease both; }
@@ -436,14 +266,11 @@ export const FACTORY2_CSS = `
   .x-buy-qty { font-size: 22px; font-weight: 800; font-family: var(--font-num); margin: 4px 0 8px; }
   .x-buy-qty small { font-size: 12px; color: var(--muted); }
   .x-buy-colors { display: flex; flex-wrap: wrap; gap: 5px; }
-  .x-recv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px; border: 1px solid #F6D68B; background: #FFFCF3; border-radius: 14px; margin-bottom: 10px; animation: x-rise .4s ease both; }
-  .x-recv-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
-  .x-recv-form .field { min-width: 120px; }
   .x-ach-form { display: inline-flex; gap: 6px; justify-content: flex-end; }
   .x-ach-form .input { width: 84px; padding: 6px 8px; text-align: right; }
   .x-locked-val { display: inline-flex; align-items: center; gap: 5px; font-weight: 800; font-family: var(--font-num); color: var(--text-strong); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; }
   .x-locked-val svg { color: var(--muted); }
-  @media (max-width: 900px) { .x-proc-hero, .x-recv { grid-template-columns: 1fr; justify-items: start; } }
+  @media (max-width: 900px) { .x-proc-hero { grid-template-columns: 1fr; justify-items: start; } }
 `;
 
 // =========================================================================

@@ -19,7 +19,7 @@ const ENTRY_SOURCES = {
   reception: { label: 'মুভমেন্ট / ভিজিটর এন্ট্রি', count: (c, d) => ['movement', 'visitor', 'parcel'].reduce((a, k) => a + c.getRecords(k).filter(r => r.date === d).length, 0) },
   senior_accounts: { label: 'আয়-ব্যয় / কুরিয়ার এন্ট্রি', count: (c, d) => ['acc_entry', 'courier', 'vendor_txn'].reduce((a, k) => a + c.getRecords(k).filter(r => r.date === d).length, 0) },
   factory: { label: 'প্রোডাকশন / প্রসেস এন্ট্রি', count: (c, d) => c.factoryList.map(parseProd).filter(r => r.date === d).length + c.getRecords('fac_process').filter(r => r.date === d).length + c.getRecords('wh_send').filter(r => r.date === d).length },
-  warehouse: { label: 'রিসিভ / শপে পাঠানো এন্ট্রি', count: (c, d) => c.getRecords('wh_receive').filter(r => r.date === d).length + c.getRecords('wh_dispatch').filter(r => r.date === d).length },
+  warehouse: { label: 'রিসিভ / সেল / রিটার্ন এন্ট্রি', count: (c, d) => ['wh_receive', 'wh_sale', 'wh_return', 'wh_dispatch'].reduce((a, k) => a + c.getRecords(k).filter(r => r.date === d).length, 0) },
   fabric_stock: { label: 'ফেব্রিক ক্রয় / ব্যবহার এন্ট্রি', count: (c, d) => c.getRecords('fabric_use').filter(r => r.date === d).length + c.getRecords('fabric_meta').filter(r => r.purchaseDate === d).length },
 };
 
