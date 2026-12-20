@@ -7,14 +7,14 @@ import { useERP, Card, SectionHead, Modal, AssignedInbox, NoticeBoard, num, fmtN
 import { FAC_PRODUCTS, WH_SHOPS } from './Factory2.jsx';
 import {
   BRANDS, brandOf, NO_SIZE, DEFAULT_SIZES, GOOD, DAMAGED, toLatin, normCode, normInvoice, normSize, sumSizes, cleanSizes, sizeText, sortSizes,
-  buildBrands, sellPrice, groupMoves, availOf, shortages, parseOrders, checkOrders, dayOrders, idleDays, guessCategory, CATEGORY_EN
+  buildBrands, sellPrice, groupMoves, availOf, shortages, parseOrders, checkOrders, dayOrders, idleDays, guessCategory, CATEGORY_EN, COURIERS
 } from './stock.js';
 import { PAPERS, A4_LABELS, labelsPage, printPage, requisitionPage } from './labels.js';
 
 const SOURCES = ['Website', 'Facebook', 'WhatsApp', 'Phone Call', 'Daraz', 'Other'];
 const OFFICE_KINDS = ['Model shoot', 'Photo shoot', 'Video / Reels', 'Display', 'Meeting', 'Other'];
 const OTHER_KINDS = ['Boss guest', 'Gift', 'Staff', 'Sample / Photo shoot', 'Damaged / Lost', 'Other'];
-const sizeLabel = (s) => (s === NO_SIZE ? 'No size' : s);
+export const sizeLabel = (s) => (s === NO_SIZE ? 'No size' : s);
 const TYPES = {
   send: ['Factory sent', 'gray'], receive: ['Received', 'green'], sale: ['Sale', 'blue'], cancel: ['Order cancelled', 'green'], return: ['Return', 'purple'],
   damaged: ['Damaged return', 'red'], shop: ['To shop', 'amber'], office: ['Head office', 'purple'], officeBack: ['Back from office', 'green'], other: ['Others', 'gray'], adjust: ['Set by hand', 'gray'],
@@ -27,11 +27,11 @@ const ENGLISH = {
 };
 // Compare in one Unicode form: the same Bangla letter can be typed two ways (য়)
 const ENGLISH_NFC = Object.fromEntries(Object.entries(ENGLISH).map(([k, v]) => [k.normalize('NFC'), v]));
-const en = (v) => ENGLISH_NFC[String(v || '').normalize('NFC')] || v || '';
-const pName = (v) => en(v) || 'Uncategorised';
-const codesText = (n) => `${fmtNum(n)} ${n === 1 ? 'code' : 'codes'}`;
-const pcs = (n) => `${fmtNum(n)} pcs`;
-const tk = (n) => `৳${fmtNum(n)}`;
+export const en = (v) => ENGLISH_NFC[String(v || '').normalize('NFC')] || v || '';
+export const pName = (v) => en(v) || 'Uncategorised';
+export const codesText = (n) => `${fmtNum(n)} ${n === 1 ? 'code' : 'codes'}`;
+export const pcs = (n) => `${fmtNum(n)} pcs`;
+export const tk = (n) => `৳${fmtNum(n)}`;
 
 // =========================================================================
 // SHARED DATA
@@ -91,7 +91,7 @@ function useCountUp(value) {
   }, [value]);
   return shown;
 }
-const Count = ({ value }) => <span aria-label={fmtNum(value)}>{fmtNum(useCountUp(value))}</span>;
+export const Count = ({ value }) => <span aria-label={fmtNum(value)}>{fmtNum(useCountUp(value))}</span>;
 
 // Stops a double click from saving the same entry twice
 function useBusy() {
@@ -172,13 +172,16 @@ function PriceFields({ value, onChange }) {
   );
 }
 function useSavePrice(w) {
-  const { addRecord, updateRecord, currentUser } = useERP();
+  const { addRecord, updateRecord, currentUser, todayStr } = useERP();
   return async (code, p, product) => {
     const row = w.byCode[normCode(code)];
     const next = { regular: num(p.regular), discount: num(p.discount) };
     if (product && product !== row?.product) next.product = product;
     if (next.regular === num(row?.regular) && next.discount === num(row?.discount) && !next.product) return true;
-    return row?.itemId ? !!await updateRecord(row.itemId, { ...next, by: currentUser.name }) : !!await addRecord('wh_item', { brand: w.brand, code: normCode(code), ...next, by: currentUser.name });
+    // The old price is kept with its last day, so reports of earlier days do not change
+    const history = [...(row?.history || [])];
+    if (row?.price > 0 && (next.discount || next.regular) !== row.price && history[history.length - 1]?.until !== todayStr) history.push({ price: row.price, until: todayStr });
+    return row?.itemId ? !!await updateRecord(row.itemId, { ...next, history, by: currentUser.name }) : !!await addRecord('wh_item', { brand: w.brand, code: normCode(code), ...next, by: currentUser.name });
   };
 }
 const PriceTag = ({ row }) => (row?.regular ? <span className="w-price">{row.discount ? <><s>{tk(row.regular)}</s> <b>{tk(row.discount)}</b></> : <b>{tk(row.regular)}</b>}</span> : null);
@@ -359,6 +362,7 @@ function SaleOne({ w, start, onDone }) {
   const { addRecord, notify, currentUser, workDate } = useERP();
   const [invoice, setInvoice] = useState('');
   const [source, setSource] = useState(SOURCES[0]);
+  const [courier, setCourier] = useState('');
   const [lines, setLines] = useState([emptyLine(start)]);
   const [busy, run] = useBusy();
   const invRef = useRef(null);
@@ -371,7 +375,7 @@ function SaleOne({ w, start, onDone }) {
     e.preventDefault();
     if (!linesReady(lines)) { notify('Enter the code and the pieces of each size'); return; }
     run(async () => {
-      const ok = await addRecord('wh_sale', { date: workDate, brand: w.brand, source, qty: total, orders: [{ invoice: inv, items: lines.map(l => lineItem(l, w)) }], by: currentUser.name });
+      const ok = await addRecord('wh_sale', { date: workDate, brand: w.brand, source, qty: total, orders: [{ invoice: inv, courier, items: lines.map(l => lineItem(l, w)) }], by: currentUser.name });
       if (!ok) return;
       notify(`${inv ? `Invoice ${inv}: ` : ''}${pcs(total - make)} taken out of stock${make ? `, ${pcs(make)} to make` : ''} ✓`, 'ok');
       if (onDone) { onDone(); return; }
@@ -384,6 +388,7 @@ function SaleOne({ w, start, onDone }) {
       <div className="w-two">
         <label className="field"><span>Invoice / order number (if any)</span><input ref={invRef} className="input w-code" value={invoice} onChange={e => setInvoice(e.target.value)} placeholder="e.g. 10452" autoComplete="off" /></label>
         <label className="field"><span>Order came from</span><select className="input" value={source} onChange={e => setSource(e.target.value)}>{SOURCES.map(s => <option key={s}>{s}</option>)}</select></label>
+        <CourierSelect value={courier} onChange={setCourier} />
       </div>
       {dup && <div className="w-alert"><AlertTriangle size={15} /> Invoice {inv} was already taken out of stock on {dup.date}</div>}
       <CodeLines lines={lines} setLines={setLines} w={w} mode="sale" />
@@ -393,11 +398,13 @@ function SaleOne({ w, start, onDone }) {
   );
 }
 
+const CourierSelect = ({ value, onChange, label = 'Courier' }) => <label className="field"><span>{label}</span><select className="input" value={value} onChange={e => onChange(e.target.value)}><option value="">Choose a courier</option>{[...new Set([...COURIERS, value].filter(Boolean))].map(c => <option key={c}>{c}</option>)}</select></label>;
 const STATE = { ok: ['In stock', 'green'], make: ['To make', 'amber'], cancel: ['Will go back to stock', 'purple'], bad: ['Needs fixing', 'red'], wait: ['Not completed yet', 'gray'], dup: ['Already done', 'gray'], skip: ['Skipped', 'gray'] };
 function SaleMany({ w }) {
   const { addRecord, notify, currentUser, workDate, getConfig } = useERP();
   const [text, setText] = useState('');
   const [source, setSource] = useState(SOURCES[0]);
+  const [courier, setCourier] = useState('');
   const [busy, run] = useBusy();
   const orders = useMemo(() => {
     if (!text.trim()) return [];
@@ -418,7 +425,7 @@ function SaleMany({ w }) {
     if (!window.confirm([good.length ? `Enter ${good.length} orders: ${pcs(total - make)} from stock${make ? `, ${pcs(make)} to make` : ''}` : '', back.length ? `put ${back.length} cancelled orders back in stock` : ''].filter(Boolean).join(' and ') + '?')) return;
     run(async () => {
       const base = { date: workDate, brand: w.brand, source, by: currentUser.name };
-      if (good.length && !await addRecord('wh_sale', { ...base, qty: total, orders: good.map(o => ({ invoice: o.invoice, items: o.items.map(i => ({ code: i.code, product: w.byCode[i.code]?.product || guessCategory(i.name, cats), sizes: i.sizes })) })) })) return;
+      if (good.length && !await addRecord('wh_sale', { ...base, qty: total, orders: good.map(o => ({ invoice: o.invoice, courier: o.courier || courier, ...(o.amount > 0 ? { amount: o.amount } : {}), items: o.items.map(i => ({ code: i.code, product: w.byCode[i.code]?.product || guessCategory(i.name, cats), sizes: i.sizes })) })) })) return;
       if (back.length && !await addRecord('wh_cancel', { ...base, orders: back.map(o => ({ invoice: o.invoice })) })) return;
       notify(`${good.length} orders entered${make ? `, ${pcs(make)} to make` : ''}${back.length ? `, ${back.length} cancelled orders back` : ''} ✓`, 'ok');
       if (good.length + back.length === orders.length) setText('');
@@ -428,6 +435,7 @@ function SaleMany({ w }) {
     <div>
       <div className="w-two">
         <label className="field"><span>Orders came from</span><select className="input" value={source} onChange={e => setSource(e.target.value)}>{SOURCES.map(s => <option key={s}>{s}</option>)}</select></label>
+        <CourierSelect value={courier} onChange={setCourier} label="Courier, if the list does not say" />
         <label className="btn btn-ghost w-file"><Upload size={15} /> Choose CSV file<input type="file" accept=".csv,.txt,.tsv,.xls,.xlsx" onChange={e => { readFile(e.target.files[0]); e.target.value = ''; }} /></label>
       </div>
       <label className="field"><span>On the DokanAI order page press Ctrl+A and Ctrl+C, then paste here. Only Completed orders are deducted, Processing and others change nothing, and cancelled ones go back. Rows from Excel work too.</span>
@@ -436,10 +444,11 @@ function SaleMany({ w }) {
         <>
           <div className="w-sumline">{Object.keys(STATE).map(k => { const c = orders.filter(o => o.state === k).length; return c ? <span key={k} className={`badge ${STATE[k][1]}`}>{c} × {STATE[k][0]}</span> : null; })}</div>
           <div className="table-wrap" style={{ maxHeight: 380, overflowY: 'auto' }}>
-            <table className="erp-table"><thead><tr><th>Invoice</th><th>Code and sizes</th><th>Result</th></tr></thead>
+            <table className="erp-table"><thead><tr><th>Invoice</th><th>Code and sizes</th><th>Courier</th><th>Result</th></tr></thead>
               <tbody>{orders.map((o, i) => (
                 <tr key={i}><td className="w-codecell">{o.invoice || '—'}</td>
                   <td>{o.items.length ? o.items.map((it, k) => <div key={k} className="w-inline"><b>{it.code}</b><SizeBadges sizes={it.sizes} /></div>) : <span className="w-muted">{o.raw[0].slice(0, 90)}</span>}</td>
+                  <td>{o.courier || courier || '—'}</td>
                   <td><span className={`badge ${STATE[o.state][1]}`}>{STATE[o.state][0]}</span>{o.state !== 'ok' && <div className="w-muted" style={{ marginTop: 3 }}>{o.why}</div>}</td></tr>
               ))}</tbody></table>
           </div>
@@ -776,7 +785,7 @@ function MoveTable({ w, title, moves, empty, icon = ClipboardCheck, right, heigh
               <td style={{ whiteSpace: 'nowrap' }}>{m.date}{m.edited && <small className="w-sub" title={`Edited by ${m.edited}`}>edited</small>}</td><td><span className={`badge ${TYPES[m.type][1]}`}>{TYPES[m.type][0]}</span></td>
               <td className="w-codecell">{m.code}<small>{pName(m.product)}</small></td><td><SizeBadges sizes={m.sizes} /></td>
               <td className="num"><Signed m={m} />{m.amount > 0 && <small className="w-sub">{tk(m.amount)}</small>}</td>
-              <td>{m.invoice ? `#${m.invoice}` : en(m.place)}{m.invoice && m.place ? <small className="w-sub">{en(m.place)}</small> : null}</td><td>{en(m.note)}</td><td className="num"><b>{fmtNum(w.byCode[m.code]?.stock || 0)}</b></td><td className="num">{fmtNum(w.byCode[m.code]?.returned || 0)}</td>
+              <td>{m.invoice ? `#${m.invoice}` : en(m.place)}{m.invoice && m.place ? <small className="w-sub">{[en(m.place), m.courier].filter(Boolean).join(' • ')}</small> : m.courier ? <small className="w-sub">{m.courier}</small> : null}</td><td>{en(m.note)}</td><td className="num"><b>{fmtNum(w.byCode[m.code]?.stock || 0)}</b></td><td className="num">{fmtNum(w.byCode[m.code]?.returned || 0)}</td>
               <td className="w-rowacts">{m.type === 'shop' && <button type="button" className="x-icon-btn" title="Print labels" aria-label="Print labels" onClick={() => setPrint(m)}><Printer size={14} /></button>}{canEdit(m) && <button type="button" className="x-icon-btn" title="Edit this entry" aria-label="Edit this entry" onClick={() => setEdit(m)}><Pencil size={14} /></button>}
                 {currentUser.isBoss && <button type="button" className="x-icon-btn red" title="Delete (Boss only)" aria-label="Delete this entry" onClick={() => remove(m)}><Trash2 size={14} /></button>}</td>
             </tr>
@@ -810,6 +819,7 @@ function EditModal({ m, w, onClose }) {
   const [val, setVal] = useState(() => Object.fromEntries(Object.entries(m.sizes).map(([k, v]) => [k, String(v)])));
   const [invoice, setInvoice] = useState(m.invoice || '');
   const [source, setSource] = useState(rec?.source || SOURCES[0]);
+  const [courier, setCourier] = useState(m.courier || '');
   const [place, setPlace] = useState(take ? rec?.[take.place] || '' : '');
   const [person, setPerson] = useState(take ? rec?.[take.who] || '' : '');
   const [cond, setCond] = useState(rec?.condition || GOOD);
@@ -830,7 +840,7 @@ function EditModal({ m, w, onClose }) {
   const product = w.byCode[normCode(code)]?.product || rec.product || m.product;
   const patch = sale
     ? (() => {
-      const orders = rec.orders.map((o, i) => (i !== m.orderNo ? o : { ...o, invoice: normInvoice(invoice), items: o.items.map((it, k) => (k !== m.itemNo ? it : { ...it, code: normCode(code), product, sizes: clean })) }));
+      const orders = rec.orders.map((o, i) => (i !== m.orderNo ? o : { ...o, invoice: normInvoice(invoice), courier, ...(sizeText(clean) !== sizeText(m.sizes) || normCode(code) !== m.code ? { amount: 0 } : {}), items: o.items.map((it, k) => (k !== m.itemNo ? it : { ...it, code: normCode(code), product, sizes: clean })) }));
       return { orders, qty: orders.reduce((a, o) => a + o.items.reduce((b, it) => b + sumSizes(it.sizes), 0), 0), date, ...(oneOrder ? { source } : {}) };
     })()
     : { date, code: locked ? rec.code : normCode(code), product, sizes: clean, ...(col === 'wh_receive' ? { qtyReceived: qty } : { qty }), ...(m.type === 'adjust' ? { set: null } : {}), ...(take ? { [take.place]: place, [take.who]: person, remarks: note } : { note }), ...(ret ? { condition: cond } : {}) };
@@ -875,6 +885,7 @@ function EditModal({ m, w, onClose }) {
           <label className="field"><span>Code</span><input className="input w-code" list="wh-codes" required disabled={locked} value={code} onChange={e => setCode(e.target.value)} autoComplete="off" /></label>
           {sale && <label className="field"><span>Invoice</span><input className="input w-code" value={invoice} onChange={e => setInvoice(e.target.value)} /></label>}
           {sale && oneOrder && <label className="field"><span>Order came from</span><select className="input" value={source} onChange={e => setSource(e.target.value)}>{[...new Set([...SOURCES, source])].map(x => <option key={x}>{x}</option>)}</select></label>}
+          {sale && <CourierSelect value={courier} onChange={setCourier} />}
           {take && <label className="field"><span>{take.placeLabel}</span><GrowSelect value={place} onChange={setPlace} configKey={take.key} defaults={take.defaults} ask={take.ask} /></label>}
           {take && <label className="field"><span>Who took it</span><input className="input" value={person} onChange={e => setPerson(e.target.value)} /></label>}
           {ret && <div className="field"><span>Condition</span><div className="w-chips">{[[GOOD, '✓ Good'], [DAMAGED, '✕ Damaged']].map(([k, l]) => <button key={k} type="button" className={`x-chip ${cond === k ? 'on' : ''}`} onClick={() => setCond(k)}>{l}</button>)}</div></div>}

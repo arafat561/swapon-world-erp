@@ -10,6 +10,7 @@ import SeniorAccounts from './erp/Accounts.jsx';
 import { TodayScore, GAME_CSS, GAME_DEPTS } from './erp/Gamify.jsx';
 import { FACTORY2_CSS } from './erp/Factory2.jsx';
 import { WarehouseDesk, STOCK_CSS } from './erp/Stock.jsx';
+import { WarehouseReport, REPORT_CSS } from './erp/WarehouseReport.jsx';
 
 // Departments allowed to send tasks to other departments
 const ASSIGNER_IDS = ['dashboard', 'manager', 'head_sales', 'creative_it', 'admin', 'cc_coordinator'];
@@ -36,6 +37,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 // =========================================================================
 // CUSTOM SWAPON'S WORLD LOGO COMPONENT
 // =========================================================================
+const WH_VIEWS = [['stock', 'Stock', Package], ['report', 'Report', BarChart3]];
 const SwaponLogo = ({ width = 150, dark = false }) => (
   <img src={dark ? '/brand/logo-dark.png' : '/brand/logo-white.png'} alt="Swapon's World — Always Be Different" style={{ width, height: 'auto', display: 'block' }} />
 );
@@ -454,6 +456,8 @@ const ENTERPRISE_CSS = `
   .nav-item:hover { background: rgba(255,255,255,.07); color: #fff; }
   .nav-item.active { background: var(--primary); color: #fff; font-weight: 700; }
   .nav-item.locked { color: #5B7092; }
+  .nav-sub { display: grid; gap: 3px; margin: 4px 0 8px 19px; padding-left: 12px; border-left: 1.5px solid rgba(255,255,255,.18); } .nav-sub button { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border: 0; border-radius: 10px; background: transparent; color: #C5D1E3; font: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; } .nav-sub button:hover { background: rgba(255,255,255,.07); color: #fff; } .nav-sub button.on { background: rgba(255,255,255,.14); color: #fff; font-weight: 700; }
+  .wr-switch { display: none; }
   .sidebar-foot { padding: 16px; border-top: 1px solid var(--navy-line); background: #081729; }
 
   .main-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -759,6 +763,7 @@ export default function App() {
 
   const [currentUser, setCurrentUser] = useState(null);
   const [activeDeptId, setActiveDeptId] = useState('dashboard');
+  const [whView, setWhView] = useState('stock'); // the warehouse has two pages: stock and report
   const [usernameInput, setUsernameInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -2058,7 +2063,7 @@ export default function App() {
   return (
     <ERPContext.Provider value={erpCtx}>
     <div className="app-shell">
-      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + FACTORY2_CSS + STOCK_CSS + THEME_CSS}</style>
+      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + FACTORY2_CSS + STOCK_CSS + REPORT_CSS + THEME_CSS}</style>
 
       {/* SIDEBAR */}
       <aside className="sidebar">
@@ -2075,8 +2080,10 @@ export default function App() {
                 if (!dept) return null;
                 const Icon = dept.icon;
                 const canOpen = currentUser.id === 'dashboard' || currentUser.id === dept.id;
+                const sub = dept.id === 'warehouse' && canOpen && activeDeptId === 'warehouse';
                 return (
-                  <button key={dept.id} onClick={() => setActiveDeptId(dept.id)}
+                  <React.Fragment key={dept.id}>
+                  <button onClick={() => setActiveDeptId(dept.id)} aria-expanded={dept.id === 'warehouse' ? sub : undefined}
                     className={`nav-item ${activeDeptId === dept.id ? 'active' : ''} ${!canOpen ? 'locked' : ''}`}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                       <Icon size={16} style={{ flexShrink: 0 }} />
@@ -2084,6 +2091,8 @@ export default function App() {
                     </span>
                     {!canOpen && <Lock size={12} style={{ flexShrink: 0 }} />}
                   </button>
+                  {sub && <div className="nav-sub">{WH_VIEWS.map(([k, l, Icon]) => <button key={k} type="button" aria-current={whView === k ? 'page' : undefined} className={whView === k ? 'on' : ''} onClick={() => setWhView(k)}><Icon size={15} /> {l}</button>)}</div>}
+                  </React.Fragment>
                 );
               })}
             </div>
@@ -2130,7 +2139,7 @@ export default function App() {
       <div className="main-col">
         <header className="topbar">
           <div className="crumbs">
-            <span>Swapon's World ERP</span><span>/</span><strong>{activeDeptObj.name}</strong>
+            <span>Swapon's World ERP</span><span>/</span><strong>{activeDeptObj.name}</strong>{activeDeptId === 'warehouse' && <><span>/</span><strong>{WH_VIEWS.find(v => v[0] === whView)[1]}</strong></>}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             {currentUser.id === 'dashboard' && <span className="badge blue" style={{ padding: '6px 14px' }}>👑 Boss Access{activeDeptId === 'warehouse' ? '' : ' — সব প্যানেল আনলকড'}</span>}
@@ -2878,7 +2887,12 @@ export default function App() {
               {activeDeptId === 'cc_leader_morning' && <CallCenterLeader shift="Morning" />}
               {activeDeptId === 'cc_leader_evening' && <CallCenterLeader shift="Evening" />}
               {activeDeptId === 'reception' && <ReceptionDesk />}
-              {activeDeptId === 'warehouse' && <WarehouseDesk />}
+              {activeDeptId === 'warehouse' && (
+                <>
+                  <div className="wr-switch">{WH_VIEWS.map(([k, l, Icon]) => <button key={k} type="button" className={whView === k ? 'on' : ''} onClick={() => setWhView(k)}><Icon size={17} /> {l}</button>)}</div>
+                  {whView === 'report' ? <WarehouseReport /> : <WarehouseDesk />}
+                </>
+              )}
               </SafeArea>
             </>
           )}

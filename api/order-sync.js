@@ -3,7 +3,7 @@
 // Any status before completed (processing, pending, on hold) changes nothing.
 // Sending the same order again is safe: nothing is deducted twice.
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { BRANDS, CANCELLED, RETURNED, isFinal, normBrand, brandOf, normCode, normInvoice, normSize, cleanSizes, sumSizes, findCode, findSizes, leadQty, guessCategory } from '../src/erp/stock.js';
+import { BRANDS, CANCELLED, RETURNED, normCourier, isFinal, normBrand, brandOf, normCode, normInvoice, normSize, cleanSizes, sumSizes, findCode, findSizes, leadQty, guessCategory } from '../src/erp/stock.js';
 
 const DB = 'https://ndaxzdzkotubloaehpqe.supabase.co/rest/v1/tasks';
 const DB_KEY = 'sb_publishable_SyY1YxpTqsdD0-azaXRQiw_yJMnC4bO'; // same public key the ERP page uses
@@ -78,7 +78,7 @@ async function syncOne(o) {
   if (error) return fail(error);
   if (active && sameItems(active.items, items)) return { invoice, ok: true, result: 'already deducted' };
   if (active) await save('wh_cancel', { ...base, orders: [{ invoice }], note: 'Order changed' });
-  await save('wh_sale', { ...base, qty: items.reduce((a, i) => a + sumSizes(i.sizes), 0), orders: [{ invoice, items }] });
+  await save('wh_sale', { ...base, qty: items.reduce((a, i) => a + sumSizes(i.sizes), 0), orders: [{ invoice, ...(normCourier(o.courier) ? { courier: normCourier(o.courier) } : {}), ...(Number(o.amount) > 0 ? { amount: Number(o.amount) } : {}), items }] });
   return { invoice, ok: true, result: active ? 'updated' : 'deducted' };
 }
 

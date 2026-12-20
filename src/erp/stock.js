@@ -63,6 +63,10 @@ export const sortSizes = (list, preferred = []) => {
   return [...new Set(list)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 };
 
+export const COURIERS = ['SteadFast', 'Pathao', 'RedX', 'Paperfly', 'Sundarban', 'Hand delivery', 'Other'];
+const COURIER_WORDS = [[/stead\s*-?fast|স্টেডফাস্ট/i, 'SteadFast'], [/pathao|পাঠাও/i, 'Pathao'], [/red\s*-?x/i, 'RedX'], [/paperfly/i, 'Paperfly'], [/sundarban|সুন্দরবন/i, 'Sundarban']];
+export const normCourier = (v) => COURIER_WORDS.find(([re]) => re.test(String(v || '')))?.[1] || (/not selected|^-*$/i.test(String(v || '').trim()) ? '' : String(v).trim().slice(0, 40));
+
 // type: [column it adds to, stock direction, column direction]
 const EFFECT = {
   send: ['sent', 0, 1], receive: ['received', 1, 1], sale: ['sold', -1, 1], cancel: ['sold', 1, -1], return: ['returned', 1, 1],
@@ -151,6 +155,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
   // Everything is read in the order it was entered, because returns, cancels and size-less stock depend on what came before.
   // One invoice is only ever deducted once, even if it reaches the database twice; after a cancel it may be deducted again.
   const invoices = {};
+  const returnedFrom = []; // each return with the order it belongs to
   const atOffice = {}; // every head office entry, with what has come back from it
   const left = (line) => Object.fromEntries(Object.entries(line.sizes).map(([s, v]) => [s, v - n(line.back[s])]).filter(([, v]) => v > 0));
   const giveBack = (line, sizes) => Object.entries(sizes).forEach(([s, v]) => { line.back[s] = n(line.back[s]) + v; });
@@ -186,7 +191,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
           (o.items || []).forEach((it, itemNo) => {
             const item = { code: normCode(it.code), product: it.product, sizes: cleanSizes(it.sizes) };
             rec.items.push({ ...item, back: {} });
-            rec.moves.push(put('sale', r, item, { invoice: inv, place: r.source, note: r.note, orderNo, itemNo }));
+            rec.moves.push(put('sale', r, item, { invoice: inv, place: r.source, note: r.note, orderNo, itemNo, courier: normCourier(o.courier || r.courier), orderAmount: n(o.amount) }));
           });
         });
       } else if (kind === 'cancel') {
@@ -204,7 +209,8 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
       } else {
         const inv = normInvoice(r.invoice);
         const item = { code: r.code, product: r.product, sizes: sizesOf(r) };
-        put(r.condition === DAMAGED ? 'damaged' : 'return', r, item, { invoice: inv, note: r.note });
+        const back = put(r.condition === DAMAGED ? 'damaged' : 'return', r, item, { invoice: inv, note: r.note, courier: '' });
+        if (inv && invoices[inv]) returnedFrom.push([back, invoices[inv]]);
         if (inv && invoices[inv]) {
           Object.entries(item.sizes).forEach(([s, v]) => {
             let rest = v;
@@ -219,7 +225,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
 
   // Prices are kept once per code; the newest entry counts
   const prices = {};
-  [...items].sort((a, b) => a._id - b._id).forEach((i) => { prices[normCode(i.code)] = { itemId: i._id, regular: n(i.regular), discount: n(i.discount) }; if (i.product && codes[normCode(i.code)]) codes[normCode(i.code)].product = i.product; });
+  [...items].sort((a, b) => a._id - b._id).forEach((i) => { prices[normCode(i.code)] = { itemId: i._id, regular: n(i.regular), discount: n(i.discount), history: i.history || [] }; if (i.product && codes[normCode(i.code)]) codes[normCode(i.code)].product = i.product; });
   const asked = {}; // still to come from the factory, by code and size
   reqs.forEach((q) => q.lines.forEach((l) => Object.entries(l.left).forEach(([s, v]) => { const k = `${l.code}|${s}`; asked[k] = n(asked[k]) + v; })));
   const rows = Object.values(codes).map((r) => {
@@ -232,11 +238,29 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
     });
     r.stock = Object.values(r.sizes).reduce((a, c) => a + c.stock, 0); r.due = due; r.toMake = toMake;
     const base = r.received + r.adjusted;
-    const p = prices[r.code] || { itemId: null, regular: 0, discount: 0 };
+    const p = prices[r.code] || { itemId: null, regular: 0, discount: 0, history: [] };
     return { ...r, ...p, price: sellPrice(p), diff: r.received - r.byHand - r.sent, base, left: base > 0 ? Math.round((r.stock / base) * 100) : 0 };
   }).sort((a, b) => b.stock - a.stock || a.code.localeCompare(b.code));
   const byCode = Object.fromEntries(rows.map((r) => [r.code, r]));
   moves.forEach((m) => { m.product = byCode[m.code].product || m.product; });
+  // Money: what the order really came to when that is known, otherwise the price on that day
+  const priceOn = (code, date) => { const r = byCode[code]; const old = r.history.filter((h) => h.until > (date || '')).sort((a, b) => a.until.localeCompare(b.until))[0]; return old ? n(old.price) : r.price; };
+  const orders = {};
+  moves.forEach((m) => {
+    m.value = m.type === 'shop' && m.amount ? m.amount : priceOn(m.code, m.date) * m.qty;
+    if (m.type === 'sale' && m.orderAmount > 0) (orders[`${m.id}-${m.orderNo}`] = orders[`${m.id}-${m.orderNo}`] || []).push(m);
+  });
+  Object.values(orders).forEach((list) => {
+    const priced = list.every((m) => m.value > 0);
+    const all = list.reduce((a, m) => a + (priced ? m.value : m.qty), 0);
+    list.forEach((m) => { m.value = all > 0 ? (m.orderAmount * (priced ? m.value : m.qty)) / all : 0; });
+  });
+  returnedFrom.forEach(([m, order]) => {
+    const sold = order.moves.filter((x) => x.code === m.code);
+    const qty = sold.reduce((a, x) => a + x.qty, 0);
+    if (qty) m.value = (sold.reduce((a, x) => a + x.value, 0) / qty) * m.qty;
+    m.courier = order.moves[0]?.courier || ''; m.place = order.source;
+  });
   moves.sort((a, b) => b.id - a.id);
   return { rows, byCode, moves, invoices, requisitions: reqs.reverse(), atOffice: Object.values(atOffice).map((x) => ({ ...x, left: left(x) })).filter((x) => sumSizes(x.left)).sort((a, b) => b.id - a.id) };
 }
@@ -313,6 +337,7 @@ const HEAD = {
   size: /^(sizes?|variants?|variation|সাইজ)$/i,
   qty: /^(qty|quantity|pcs|pieces?|পিস|পরিমাণ)\.?$/i,
   status: /^((order|delivery)[ _-]?)?status$|^স্ট্যাটাস$/i,
+  courier: /^(courier([ _-]?(name|company))?|কুরিয়ার)$/i,
 };
 export const CANCELLED = /cancel|trash|fail|void|reject|বাতিল|ক্যানসেল/i;
 // An order leaves stock only once it is completed. Invoiced, shipped and delivered come after completed,
@@ -385,6 +410,10 @@ export function parseShopPage(text, codes, sizes) {
     const shop = b.slice(0, from > 0 ? from : 4).join(' ');
     o.brand = /stone\s*rose/i.test(shop) ? BRANDS[1] : /swapon/i.test(shop) ? BRANDS[0] : '';
     o.alias = b.slice(1, from > 0 ? from : 6).find((l) => /^\d{4,7}$/.test(l)) || ''; // the website's own order number
+    const after = b.slice(Math.max(to, 0));
+    const money = (re) => Number(toLatin(after.find((l) => re.test(l)) || '').replace(/,/g, '').match(/:\s*([\d.]+)/)?.[1] || 0);
+    o.courier = after.map((l) => (COURIER_WORDS.some(([re]) => re.test(l)) && !/update|status/i.test(l) ? normCourier(l) : '')).find(Boolean) || '';
+    o.amount = Math.max(0, money(/^total\s*:/i) - money(/^delivery\s*:/i)); // the goods only, without the delivery charge
     if (CANCELLED.test(status)) o.cancel = true;
     else if (RETURNED.test(status)) o.skip = true;
     else if (status && !isFinal(status)) o.wait = true;
@@ -416,6 +445,7 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
   (headed ? rows.slice(1) : rows).forEach((r, i) => {
     let invoice = ''; let items = []; let problem = ''; let status = '';
     const raw = r.filter(Boolean).join('  ');
+    const courier = headed ? normCourier(map.courier === undefined ? '' : r[map.courier]) : COURIER_WORDS.find(([re]) => re.test(raw))?.[1] || '';
     if (headed) {
       const c = (k) => (map[k] === undefined ? '' : r[map[k]] || '');
       invoice = normInvoice(c('invoice')) || last;
@@ -445,6 +475,7 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
     const key = invoice || `?${i}`;
     if (at[key] === undefined) { at[key] = orders.length; orders.push({ invoice, items: [], raw: [], problem: '', skip: false, cancel: false, wait: false }); }
     const o = orders[at[key]];
+    o.courier = o.courier || courier;
     o.raw.push(raw);
     if (CANCELLED.test(status)) { o.cancel = true; return; }
     if (RETURNED.test(status)) { o.skip = true; return; }
