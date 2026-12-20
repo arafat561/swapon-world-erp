@@ -43,7 +43,7 @@ export function labelHtml(l, width) {
   const barcode = l.size ? `${l.code}-${l.size}` : l.code;
   const sale = l.discount > 0 && l.discount < l.regular;
   const price = sale ? `<s>${esc(taka(l.regular))}</s><b>${esc(taka(l.discount))}</b>` : l.regular > 0 ? `<b>${esc(taka(l.regular))}</b>` : '';
-  return `<div class="label"><div class="top"><span>${esc(l.brand)}</span><span>${esc(l.product)}</span></div><div class="bar">${barcodeSvg(barcode, width)}</div><div class="code">${esc(l.code)}${l.size ? `<i>${esc(l.size)}</i>` : ''}</div><div class="price">${price}</div></div>`;
+  return `<div class="label"><div class="brand">${esc(l.brand)}</div><div class="bar">${barcodeSvg(barcode, width)}</div><div class="code">${esc(l.code)}${l.size ? `<i>${esc(l.size)}</i>` : ''}</div><div class="style">${esc(l.product)}</div><div class="price">${price}</div></div>`;
 }
 
 export function labelsPage(labels, paper) {
@@ -52,22 +52,41 @@ export function labelsPage(labels, paper) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Labels</title><style>
     @page { size: ${sheet ? 'A4' : `${p.w}mm ${p.h}mm`}; margin: ${sheet ? '8mm 9mm' : '0'}; }
     * { box-sizing: border-box; margin: 0; } body { font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; }
-    .label { width: ${p.w}mm; height: ${sheet ? p.h : p.h - 0.2}mm; padding: 1.8mm 0; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; ${sheet ? 'outline: .1mm dashed #bbb; break-inside: avoid;' : 'break-after: page;'} }
+    .label { width: ${p.w}mm; height: ${sheet ? p.h : p.h - 0.2}mm; padding: 1.4mm 0; display: flex; flex-direction: column; justify-content: space-between; text-align: center; line-height: 1.1; overflow: hidden; ${sheet ? 'outline: .1mm dashed #bbb; break-inside: avoid;' : 'break-after: page;'} }
     .label:last-child { break-after: auto; }
-    .top { padding: 0 2mm; display: flex; justify-content: space-between; gap: 2mm; font-size: 7.5pt; font-weight: 700; white-space: nowrap; }
-    .bar { height: ${p.h > 31 ? 11 : 10}mm; } .bar svg { height: 100%; display: block; }
+    .brand { font-size: 10.5pt; font-weight: 700; letter-spacing: .2mm; white-space: nowrap; } .style { font-size: 8.5pt; font-weight: 700; white-space: nowrap; overflow: hidden; }
+    .bar { height: ${p.h > 31 ? 10.5 : 8.5}mm; } .bar svg { height: 100%; display: block; }
     .code { display: flex; justify-content: center; align-items: center; gap: 2mm; font-size: 10pt; font-weight: 700; } .code i { font-style: normal; border: .35mm solid #000; border-radius: .8mm; padding: 0 1.4mm; }
-    .price { display: flex; justify-content: center; align-items: baseline; gap: 2.5mm; font-size: 12pt; min-height: 5mm; } .price s { font-size: 8.5pt; }
+    .price { display: flex; justify-content: center; align-items: baseline; gap: 2.5mm; font-size: 11pt; } .price s { font-size: 8.5pt; }
     ${sheet ? 'body { display: grid; grid-template-columns: repeat(3, 64mm); }' : ''}
   </style></head><body>${labels.map((l) => labelHtml(l, p.w)).join('')}</body></html>`;
 }
 
-export function printLabels(labels, paper) {
-  document.getElementById('label-print')?.remove();
+// Prints a page without leaving the ERP
+export function printPage(html) {
+  document.getElementById('erp-print')?.remove();
   const frame = document.createElement('iframe');
-  frame.id = 'label-print';
+  frame.id = 'erp-print';
   frame.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
-  frame.onload = () => { if (!frame.contentDocument?.querySelector('.label')) return; frame.contentWindow.focus(); frame.contentWindow.print(); };
-  frame.srcdoc = labelsPage(labels, paper);
+  frame.onload = () => { if (!frame.contentDocument?.body.childElementCount) return; frame.contentWindow.focus(); frame.contentWindow.print(); };
+  frame.srcdoc = html;
   document.body.appendChild(frame);
+}
+
+// req: { brand, no, date, by, note, sizes: ['M', …], lines: [{ code, style, sizes, total }] } — one line per code
+export function requisitionPage(req) {
+  const total = (s) => req.lines.reduce((a, l) => a + (Number(l.sizes[s]) || 0), 0);
+  const all = req.lines.reduce((a, l) => a + l.total, 0);
+  const cell = (v) => `<td class="n">${v ? Number(v).toLocaleString('en-IN') : ''}</td>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Requisition ${esc(req.no)} ${esc(req.brand)} ${esc(req.date)}</title><style>
+    @page { size: A4; margin: 14mm 12mm; } * { box-sizing: border-box; margin: 0; } body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 11pt; }
+    header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: .6mm solid #000; padding-bottom: 3mm; margin-bottom: 5mm; } h1 { font-size: 19pt; } h2 { font-size: 12pt; font-weight: 400; margin-top: 1mm; }
+    .meta { text-align: right; line-height: 1.5; } table { width: 100%; border-collapse: collapse; } th, td { border: .25mm solid #000; padding: 2mm 2.4mm; text-align: left; } th { background: #eee; } thead { display: table-header-group; } tr { break-inside: avoid; }
+    .n { text-align: center; width: 16mm; } .t { font-weight: 700; } .c { font-weight: 700; font-size: 12pt; } tfoot td { font-weight: 700; background: #eee; } .note { margin-top: 4mm; }
+    .sign { display: flex; justify-content: space-between; margin-top: 24mm; break-inside: avoid; } .sign div { width: 48mm; border-top: .25mm solid #000; padding-top: 1.5mm; text-align: center; font-size: 10pt; }
+  </style></head><body><header><div><h1>${esc(req.brand)}</h1><h2>Factory requisition</h2></div><div class="meta">No: <b>${esc(req.no)}</b><br>Date: <b>${esc(req.date)}</b><br>Total: <b>${all.toLocaleString('en-IN')} pcs</b></div></header>
+  <table><thead><tr><th class="n">SL</th><th>Code</th><th>Style</th>${req.sizes.map((s) => `<th class="n">${esc(s)}</th>`).join('')}<th class="n">Total</th></tr></thead>
+  <tbody>${req.lines.map((l, i) => `<tr><td class="n">${i + 1}</td><td class="c">${esc(l.code)}</td><td>${esc(l.style)}</td>${req.sizes.map((s) => cell(l.sizes[s])).join('')}<td class="n t">${l.total.toLocaleString('en-IN')}</td></tr>`).join('')}</tbody>
+  <tfoot><tr><td colspan="3">Total, ${req.lines.length} ${req.lines.length === 1 ? 'code' : 'codes'}</td>${req.sizes.map((s) => cell(total(s))).join('')}<td class="n">${all.toLocaleString('en-IN')}</td></tr></tfoot></table>
+  ${req.note ? `<p class="note">Note: ${esc(req.note)}</p>` : ''}<div class="sign"><div>Prepared by${req.by ? `<br>${esc(req.by)}` : ''}</div><div>Approved by</div><div>Received by factory</div></div></body></html>`;
 }

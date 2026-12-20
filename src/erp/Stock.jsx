@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Warehouse, PackageCheck, Store, Send, Check, ClipboardCheck, Boxes, AlertTriangle, Truck, ShoppingCart, Undo2,
-  Plus, Trash2, Search, Download, Settings, Upload, ClipboardList, Factory, X, Gift, ChevronDown, ArrowRight, Ban, Pencil, Building2, Hand, Printer, Barcode
+  Plus, Trash2, Search, Download, Settings, Upload, ClipboardList, Factory, X, Gift, ChevronDown, ArrowRight, Ban, Pencil, Building2, Hand, Printer, Barcode, FileText
 } from 'lucide-react';
 import { useERP, Card, SectionHead, PageHead, MiniTabs, Modal, AssignedInbox, NoticeBoard, num, fmtNum, shiftDate, downloadCsv } from './core.jsx';
 import { FAC_PRODUCTS, WH_SHOPS } from './Factory2.jsx';
 import {
   BRANDS, brandOf, NO_SIZE, DEFAULT_SIZES, GOOD, DAMAGED, toLatin, normCode, normInvoice, normSize, sumSizes, cleanSizes, sizeText, sortSizes,
-  buildBrands, sellPrice, groupMoves, availOf, shortages, parseOrders, checkOrders
+  buildBrands, sellPrice, groupMoves, availOf, shortages, parseOrders, checkOrders, dayOrders, guessCategory, CATEGORY_EN
 } from './stock.js';
-import { PAPERS, labelsPage, printLabels } from './labels.js';
+import { PAPERS, labelsPage, printPage, requisitionPage } from './labels.js';
 
 const SOURCES = ['Website', 'Facebook', 'WhatsApp', 'Phone Call', 'Daraz', 'Other'];
 const OFFICE_KINDS = ['Model shoot', 'Photo shoot', 'Video / Reels', 'Display', 'Meeting', 'Other'];
@@ -21,8 +21,7 @@ const TYPES = {
 };
 // Saved values stay as they are in the database (the factory pages use them in Bangla); only this page shows them in English
 const ENGLISH = {
-  'পাঞ্জাবি': 'Panjabi', 'ট্রাউজার': 'Trouser', 'পলো': 'Polo', 'শার্ট': 'Shirt', 'ট্র্যাকস্যুট': 'Tracksuit', 'জগার্স': 'Joggers', 'জ্যাকেট': 'Jacket',
-  'টি-শার্ট': 'T-Shirt', 'সোয়েটশার্ট': 'Sweatshirt', 'হুডি': 'Hoodie', 'কামিজ': 'Kameez', 'ধুতি': 'Dhuti',
+  ...CATEGORY_EN,
   'মিরপুর শপ': 'Mirpur Shop', 'হেড অফিস': 'Head Office', 'দিনাজপুর শপ': 'Dinajpur Shop', 'সিলেট শপ': 'Sylhet Shop',
   'গুনে মিলানো': 'Set by hand', 'ওপেনিং স্টক': 'Opening stock', 'অন্যান্য': 'Other',
 };
@@ -50,7 +49,8 @@ export function useWarehouse() {
   const officeBack = getRecords('wh_office_back');
   const adjust = getRecords('wh_adjust');
   const items = getRecords('wh_item');
-  const data = useMemo(() => ({ sends, recv, sales, cancels, returns, disp, others, office, officeBack, adjust, items }), [sends, recv, sales, cancels, returns, disp, others, office, officeBack, adjust, items]);
+  const requisitions = getRecords('wh_requisition');
+  const data = useMemo(() => ({ sends, recv, sales, cancels, returns, disp, others, office, officeBack, adjust, items, requisitions }), [sends, recv, sales, cancels, returns, disp, others, office, officeBack, adjust, items, requisitions]);
   const brands = useMemo(() => buildBrands(data), [data]);
   const sizeCfg = getConfig('wh_sizes', DEFAULT_SIZES);
   const baseSizes = useMemo(() => [...new Set(sizeCfg.map(normSize))].filter(s => s !== NO_SIZE), [sizeCfg]);
@@ -105,7 +105,7 @@ function useBusy() {
 // SMALL INPUT PIECES
 // =========================================================================
 // One box per size. `avail` shows how many pieces are left; asking for more turns the box red.
-function SizeGrid({ sizes, value, onChange, avail, availLabel = 'have', sent, allowZero, signed }) {
+function SizeGrid({ sizes, value, onChange, avail, availLabel = 'have', sent, allowZero, signed, soft }) {
   const set = (s, raw) => { const t = toLatin(raw); onChange({ ...value, [s]: (signed && t.trim().startsWith('-') ? '-' : '') + t.replace(/\D/g, '').slice(0, 6) }, s); };
   return (
     <div className="w-sizes">
@@ -114,7 +114,7 @@ function SizeGrid({ sizes, value, onChange, avail, availLabel = 'have', sent, al
         const over = have !== null && num(value[s]) > have;
         const diff = sent ? num(value[s]) - num(sent[s]) : 0;
         return (
-          <label key={s} className={`w-size ${over || (sent && diff !== 0) ? 'bad' : num(value[s]) > 0 || (allowZero && value[s] !== '' && value[s] !== undefined) ? 'on' : ''}`}>
+          <label key={s} className={`w-size ${over && soft ? 'soft' : over || (sent && diff !== 0) ? 'bad' : num(value[s]) > 0 || (allowZero && value[s] !== '' && value[s] !== undefined) ? 'on' : ''}`}>
             <span className="w-size-name">{sizeLabel(s)}</span>
             <input inputMode="numeric" placeholder="0" value={value[s] ?? ''} onChange={e => set(s, e.target.value)} onFocus={e => e.target.select()} aria-label={`${sizeLabel(s)} pieces`} />
             {have !== null && <small>{availLabel} {fmtNum(have)}</small>}
@@ -165,10 +165,11 @@ function PriceFields({ value, onChange }) {
 }
 function useSavePrice(w) {
   const { addRecord, updateRecord, currentUser } = useERP();
-  return async (code, p) => {
+  return async (code, p, product) => {
     const row = w.byCode[normCode(code)];
     const next = { regular: num(p.regular), discount: num(p.discount) };
-    if (next.regular === num(row?.regular) && next.discount === num(row?.discount)) return true;
+    if (product && product !== row?.product) next.product = product;
+    if (next.regular === num(row?.regular) && next.discount === num(row?.discount) && !next.product) return true;
     return row?.itemId ? !!await updateRecord(row.itemId, { ...next, by: currentUser.name }) : !!await addRecord('wh_item', { brand: w.brand, code: normCode(code), ...next, by: currentUser.name });
   };
 }
@@ -184,8 +185,8 @@ function CodeLines({ lines, setLines, w, mode, prices }) {
       {lines.map((l, i) => {
         const row = w.byCode[normCode(l.code)];
         const unknown = mode === 'out' && l.code.trim() && !row;
-        const unsized = mode === 'out' && row && num(row.sizes[NO_SIZE]?.stock) > 0;
-        const sizes = sortSizes([...w.baseSizes, ...Object.keys(row?.sizes || {}).filter(s => s !== NO_SIZE && (mode === 'in' || row.sizes[s].stock > 0))], w.baseSizes);
+        const unsized = mode !== 'in' && row && num(row.sizes[NO_SIZE]?.stock) > 0;
+        const sizes = sortSizes([...w.baseSizes, ...Object.keys(row?.sizes || {}).filter(s => s !== NO_SIZE && (mode !== 'out' || row.sizes[s].stock > 0))], w.baseSizes);
         return (
           <div key={l.key} className="w-line">
             <div className="w-line-top">
@@ -193,13 +194,13 @@ function CodeLines({ lines, setLines, w, mode, prices }) {
                 <input className="input w-code" list="wh-codes" required value={l.code} placeholder="e.g. 26-392" autoComplete="off"
                   onChange={e => { const r = w.byCode[normCode(e.target.value)]; upd(i, { code: e.target.value, product: r ? r.product : l.product, ...(prices && r ? { price: priceOf(r) } : {}) }); }} />
               </label>
-              {mode === 'in'
+              {mode === 'in' || (mode === 'sale' && l.code.trim() && !row?.product)
                 ? <label className="field"><span>Category *</span>{row?.product ? <input className="input" value={pName(row.product)} disabled /> : <ProductSelect required value={l.product} onChange={v => upd(i, { product: v })} />}</label>
                 : <div className="w-line-info">{unknown ? <span className="badge red">Not in {w.brand} stock</span> : row ? <><span className="badge blue">{pName(row.product)}</span><span><b>{fmtNum(row.stock)}</b> pcs in stock</span><PriceTag row={row} /></> : <span>Type a code to see its stock</span>}</div>}
               {prices && <PriceFields value={l.price || priceOf(row)} onChange={v => upd(i, { price: v })} />}
               {lines.length > 1 && <button type="button" className="x-icon-btn red" title="Remove this code" onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 size={14} /></button>}
             </div>
-            <SizeGrid sizes={sizes} value={l.sizes} onChange={v => upd(i, { sizes: v })} avail={mode === 'out' && row ? (s => availOf(w.byCode, l.code, s)) : undefined} availLabel={unsized ? 'up to' : 'have'} />
+            <SizeGrid sizes={sizes} value={l.sizes} onChange={v => upd(i, { sizes: v })} avail={mode !== 'in' && (row || mode === 'sale') ? (s => availOf(w.byCode, l.code, s)) : undefined} availLabel={unsized ? 'up to' : 'have'} soft={mode === 'sale'} />
             {prices && l.price && priceError(l.price) && <div className="w-alert"><AlertTriangle size={15} /> {priceError(l.price)}</div>}
             {unsized && <div className="w-hint">{pcs(row.sizes[NO_SIZE].stock)} of this code have no size written. When a size runs out, the rest comes from these.</div>}
           </div>
@@ -277,6 +278,7 @@ export function WarehouseSend() {
   };
   return (
     <>
+      {BRANDS.map(b => <RequisitionList key={b} w={all.of(b)} title={`To make — ${b}`} openOnly />)}
       <Card>
         <SectionHead icon={Send} title="Send to Warehouse" sub="Pick the brand, type the code, then the pieces of each size — no barcode" />
         <form onSubmit={save}>
@@ -353,7 +355,8 @@ function SaleOne({ w, start, onDone }) {
   const invRef = useRef(null);
   const inv = normInvoice(invoice);
   const dup = inv && w.invoices[inv] && !w.invoices[inv].cancelled ? w.invoices[inv] : null;
-  const { short, unknown } = outProblems(lines, w);
+  const short = shortages(w.byCode, lines);
+  const make = short.reduce((a, x) => a + x.gap, 0);
   const total = linesTotal(lines);
   const save = (e) => {
     e.preventDefault();
@@ -361,7 +364,7 @@ function SaleOne({ w, start, onDone }) {
     run(async () => {
       const ok = await addRecord('wh_sale', { date: workDate, brand: w.brand, source, qty: total, orders: [{ invoice: inv, items: lines.map(l => lineItem(l, w)) }], by: currentUser.name });
       if (!ok) return;
-      notify(`${inv ? `Invoice ${inv}: ` : ''}${pcs(total)} sold and taken out of stock ✓`, 'ok');
+      notify(`${inv ? `Invoice ${inv}: ` : ''}${pcs(total - make)} taken out of stock${make ? `, ${pcs(make)} to make` : ''} ✓`, 'ok');
       if (onDone) { onDone(); return; }
       setInvoice(''); setLines([emptyLine()]);
       if (invRef.current) invRef.current.focus();
@@ -374,16 +377,16 @@ function SaleOne({ w, start, onDone }) {
         <label className="field"><span>Order came from</span><select className="input" value={source} onChange={e => setSource(e.target.value)}>{SOURCES.map(s => <option key={s}>{s}</option>)}</select></label>
       </div>
       {dup && <div className="w-alert"><AlertTriangle size={15} /> Invoice {inv} was already taken out of stock on {dup.date}</div>}
-      <CodeLines lines={lines} setLines={setLines} w={w} mode="out" />
-      <Short list={short} />
-      <div className="w-foot end"><button type="submit" className="btn btn-primary" disabled={busy || !!dup || unknown || short.length > 0 || !total}><ShoppingCart size={15} /> Sell {pcs(total)}</button></div>
+      <CodeLines lines={lines} setLines={setLines} w={w} mode="sale" />
+      {make > 0 && <div className="w-hint"><b>{pcs(total - make)}</b> from stock, <b>{pcs(make)}</b> go to the requisition: {short.filter(x => x.gap).map(x => `${x.code} ${sizeLabel(x.size)} ${x.gap}`).join(', ')}</div>}
+      <div className="w-foot end"><button type="submit" className="btn btn-primary" disabled={busy || !!dup || !total}><ShoppingCart size={15} /> Sell {pcs(total)}</button></div>
     </form>
   );
 }
 
-const STATE = { ok: ['Will be deducted', 'green'], cancel: ['Will go back to stock', 'purple'], short: ['Not enough stock', 'red'], bad: ['Needs fixing', 'amber'], wait: ['Not completed yet', 'gray'], dup: ['Already done', 'gray'], skip: ['Skipped', 'gray'] };
+const STATE = { ok: ['In stock', 'green'], make: ['To make', 'amber'], cancel: ['Will go back to stock', 'purple'], bad: ['Needs fixing', 'red'], wait: ['Not completed yet', 'gray'], dup: ['Already done', 'gray'], skip: ['Skipped', 'gray'] };
 function SaleMany({ w }) {
-  const { addRecord, notify, currentUser, workDate } = useERP();
+  const { addRecord, notify, currentUser, workDate, getConfig } = useERP();
   const [text, setText] = useState('');
   const [source, setSource] = useState(SOURCES[0]);
   const [busy, run] = useBusy();
@@ -392,7 +395,9 @@ function SaleMany({ w }) {
     const sizes = [...new Set([...w.baseSizes, ...w.rows.flatMap(r => Object.keys(r.sizes))])].filter(s => s !== NO_SIZE);
     return checkOrders(parseOrders(text, { known: w.rows.map(r => r.code), sizes }), w);
   }, [text, w.byCode]); // eslint-disable-line
-  const good = orders.filter(o => o.state === 'ok');
+  const good = orders.filter(o => o.state === 'ok' || o.state === 'make');
+  const make = good.reduce((a, o) => a + o.make, 0);
+  const cats = getConfig('fac_products', FAC_PRODUCTS);
   const back = orders.filter(o => o.state === 'cancel');
   const total = good.reduce((a, o) => a + o.items.reduce((b, i) => b + sumSizes(i.sizes), 0), 0);
   const readFile = async (file) => {
@@ -401,12 +406,12 @@ function SaleMany({ w }) {
     setText(await file.text());
   };
   const save = () => {
-    if (!window.confirm([good.length ? `Take out ${pcs(total)} for ${good.length} orders` : '', back.length ? `put ${back.length} cancelled orders back in stock` : ''].filter(Boolean).join(' and ') + '?')) return;
+    if (!window.confirm([good.length ? `Enter ${good.length} orders: ${pcs(total - make)} from stock${make ? `, ${pcs(make)} to make` : ''}` : '', back.length ? `put ${back.length} cancelled orders back in stock` : ''].filter(Boolean).join(' and ') + '?')) return;
     run(async () => {
       const base = { date: workDate, brand: w.brand, source, by: currentUser.name };
-      if (good.length && !await addRecord('wh_sale', { ...base, qty: total, orders: good.map(o => ({ invoice: o.invoice, items: o.items.map(i => ({ code: i.code, product: w.byCode[i.code]?.product || '', sizes: i.sizes })) })) })) return;
+      if (good.length && !await addRecord('wh_sale', { ...base, qty: total, orders: good.map(o => ({ invoice: o.invoice, items: o.items.map(i => ({ code: i.code, product: w.byCode[i.code]?.product || guessCategory(i.name, cats), sizes: i.sizes })) })) })) return;
       if (back.length && !await addRecord('wh_cancel', { ...base, orders: back.map(o => ({ invoice: o.invoice })) })) return;
-      notify(`Stock updated: ${good.length} orders out, ${back.length} cancelled orders back ✓`, 'ok');
+      notify(`${good.length} orders entered${make ? `, ${pcs(make)} to make` : ''}${back.length ? `, ${back.length} cancelled orders back` : ''} ✓`, 'ok');
       if (good.length + back.length === orders.length) setText('');
     });
   };
@@ -433,7 +438,7 @@ function SaleMany({ w }) {
       )}
       <div className="w-foot end">
         {text && <button type="button" className="btn btn-ghost" onClick={() => setText('')}><X size={15} /> Clear</button>}
-        <button type="button" className="btn btn-primary" disabled={busy || !(good.length + back.length)} onClick={save}><ShoppingCart size={15} /> Update stock: {fmtNum(good.length)} out{back.length ? `, ${fmtNum(back.length)} back` : ''}</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !(good.length + back.length)} onClick={save}><ShoppingCart size={15} /> Enter {fmtNum(good.length)} orders{back.length ? `, ${fmtNum(back.length)} back` : ''}</button>
       </div>
     </div>
   );
@@ -470,9 +475,9 @@ function SaleTab({ w }) {
   const [mode, setMode] = useState('one');
   return (
     <>
-      <TabTotals w={w} types={['sale', 'cancel']} />
+      <TabTotals w={w} types={['sale', 'cancel']} extra={['Ordered, not in stock', w.rows.reduce((a, r) => a + r.due, 0)]} />
       <Card>
-        <SectionHead icon={ShoppingCart} title="Online Orders" sub="An order takes its pieces out of stock. A cancelled order puts them back. One invoice is never deducted twice."
+        <SectionHead icon={ShoppingCart} title="Online Orders" sub="An order takes its pieces out of stock. What is not in stock goes to the requisition. A cancelled order is undone."
           right={<div className="w-chips">{[['one', 'One invoice'], ['many', 'Many orders'], ['cancel', 'Cancel an order']].map(([k, l]) => <button key={k} type="button" className={`x-chip ${mode === k ? 'on' : ''}`} onClick={() => setMode(k)}>{l}</button>)}</div>} />
         {mode === 'one' ? <SaleOne w={w} /> : mode === 'many' ? <SaleMany w={w} /> : <CancelOrder w={w} />}
       </Card>
@@ -657,7 +662,7 @@ function LabelModal({ w, items, title, onClose }) {
           <SizeGrid sizes={sortSizes(Object.keys(it.count), w.baseSizes)} value={it.count} onChange={v => setList(list.map((x, k) => (k === i ? { ...x, count: v } : x)))} />
         </div>
       ))}
-      <div className="w-foot end"><button type="button" className="btn btn-ghost" onClick={onClose}>Close</button><button type="button" className="btn btn-primary" disabled={!all.length || all.length > 2000} onClick={() => printLabels(all, paper)}><Printer size={15} /> Print {fmtNum(all.length)} {all.length === 1 ? 'label' : 'labels'}</button></div>
+      <div className="w-foot end"><button type="button" className="btn btn-ghost" onClick={onClose}>Close</button><button type="button" className="btn btn-primary" disabled={!all.length || all.length > 2000} onClick={() => printPage(labelsPage(all, paper))}><Printer size={15} /> Print {fmtNum(all.length)} {all.length === 1 ? 'label' : 'labels'}</button></div>
     </Modal>
   );
 }
@@ -810,7 +815,7 @@ function EditModal({ m, w, onClose }) {
     if (!Object.keys(clean).length) return 'Enter at least one size. To remove the whole entry, ask the Boss to delete it.';
     const inv = normInvoice(invoice);
     if (sale && inv && inv !== m.invoice && w.invoices[inv] && !w.invoices[inv].cancelled) return `Invoice ${inv} is already used by another sale.`;
-    if (['sale', 'shop', 'office', 'other'].includes(m.type) && !w.byCode[normCode(code)]) return `Code ${normCode(code)} is not in ${w.brand} stock.`;
+    if (['shop', 'office', 'other'].includes(m.type) && !w.byCode[normCode(code)]) return `Code ${normCode(code)} is not in ${w.brand} stock.`;
     if (ret && order) {
       const sold = {}; const back = {};
       order.items.filter(it => it.code === m.code).forEach(it => { Object.entries(it.sizes).forEach(([s, v]) => { sold[s] = num(sold[s]) + v; }); Object.entries(it.back).forEach(([s, v]) => { back[s] = num(back[s]) + v; }); });
@@ -822,10 +827,11 @@ function EditModal({ m, w, onClose }) {
       const bad = Object.entries(clean).find(([s, v]) => v > num(open[s]) + num(m.sizes[s]));
       if (bad) return `Only ${num(open[bad[0]]) + num(m.sizes[bad[0]])} pcs of ${sizeLabel(bad[0])} went out.`;
     }
+    if (sale) return ''; // an order may ask for more than there is
     const key = DATA_KEY[col];
     const after = buildBrands({ ...w.data, [key]: w.data[key].map(r => (r._id === m.id ? { ...r, ...patch } : r)) })[w.brand];
-    const minus = after.rows.flatMap(r => Object.entries(r.sizes).filter(([s, v]) => v.stock < 0 && v.stock < num(w.byCode[r.code]?.sizes[s]?.stock)).map(([s, v]) => `${r.code} ${sizeLabel(s)} (${v.stock})`));
-    return minus.length ? `This would leave less than zero in stock: ${minus.slice(0, 3).join(', ')}.` : '';
+    const minus = after.rows.flatMap(r => Object.entries(r.sizes).filter(([s, v]) => v.due > num(w.byCode[r.code]?.sizes[s]?.due)).map(([s, v]) => `${r.code} ${sizeLabel(s)} (${v.due - num(w.byCode[r.code]?.sizes[s]?.due)} short)`));
+    return minus.length ? `There are not enough pieces in stock: ${minus.slice(0, 3).join(', ')}.` : '';
   })();
   const save = (e) => {
     e.preventDefault();
@@ -873,6 +879,115 @@ function HistoryTab({ w }) {
         <select className="input" style={{ width: 130 }} value={scope} onChange={e => setScope(e.target.value)} aria-label="Period"><option value="day">This day</option><option value="month">This month</option><option value="all">All time</option></select>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => downloadCsv(`stock-history-${workDate}.csv`, ['Date', 'Brand', 'Type', 'Code', 'Product', 'Sizes', 'Pieces', 'Invoice', 'Place', 'Note', 'In stock', 'Entered by', 'Edited'], moves.map(m => [m.date, w.brand, TYPES[m.type][0], m.code, pName(m.product), sizeText(m.sizes), signed(m), m.invoice, en(m.place), en(m.note), w.byCode[m.code]?.stock, m.by, m.edited]))}><Download size={14} /> CSV</button>
       </div>} />
+  );
+}
+
+// =========================================================================
+// REQUISITION — what the factory has to make for orders that stock cannot cover
+// =========================================================================
+const printRequisition = (q, w) => {
+  const sizes = sortSizes(q.lines.flatMap(l => Object.keys(l.sizes)), w.baseSizes);
+  printPage(requisitionPage({ ...q, brand: w.brand, sizes: sizes.map(sizeLabel), lines: q.lines.map(l => ({ code: l.code, style: pName(w.byCode[l.code]?.product || l.product), sizes: Object.fromEntries(Object.entries(l.sizes).map(([s, v]) => [sizeLabel(s), v])), total: sumSizes(l.sizes) })) }));
+};
+const csvRequisition = (q, w) => {
+  const sizes = sortSizes(q.lines.flatMap(l => Object.keys(l.sizes)), w.baseSizes);
+  downloadCsv(`requisition-${q.no}-${q.date}.csv`, ['Code', 'Style', ...sizes.map(sizeLabel), 'Total'], q.lines.map(l => [l.code, pName(w.byCode[l.code]?.product || l.product), ...sizes.map(s => l.sizes[s] || ''), sumSizes(l.sizes)]));
+};
+
+// The list for a new requisition: one row per code, pieces can be changed before it is made
+function NewRequisition({ w, rows }) {
+  const { addRecord, notify, currentUser, workDate } = useERP();
+  const [val, setVal] = useState(() => Object.fromEntries(rows.map(r => [r.code, Object.fromEntries(Object.entries(r.toMake).map(([s, v]) => [s, String(v)]))])));
+  const [note, setNote] = useState('');
+  const [busy, run] = useBusy();
+  const cols = sortSizes([...w.baseSizes, ...rows.flatMap(r => Object.keys(r.toMake))], w.baseSizes);
+  const total = rows.reduce((a, r) => a + sumSizes(val[r.code]), 0);
+  const set = (code, s, raw) => setVal({ ...val, [code]: { ...val[code], [s]: toLatin(raw).replace(/\D/g, '').slice(0, 6) } });
+  const save = () => run(async () => {
+    const lines = rows.map(r => ({ code: r.code, product: r.product, sizes: cleanSizes(val[r.code]) })).filter(l => sumSizes(l.sizes));
+    const no = `${BRAND_LOOK[w.brand].mark}-${Math.max(0, ...w.requisitions.map(q => num(String(q.no).split('-')[1]))) + 1}`;
+    const ok = await addRecord('wh_requisition', { date: workDate, brand: w.brand, no, lines, qty: total, note, by: currentUser.name });
+    if (!ok) return;
+    notify(`Requisition ${no} made: ${pcs(total)} ✓`, 'ok');
+    printRequisition({ no, date: workDate, note, by: currentUser.name, lines }, w);
+  });
+  return (
+    <>
+      <div className="table-wrap">
+        <table className="erp-table w-stock">
+          <thead><tr><th>Code</th><th>Style</th>{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">To make</th></tr></thead>
+          <tbody>{rows.map(r => (
+            <tr key={r.code}><td className="w-codecell">{r.code}</td><td>{pName(r.product)}</td>
+              {cols.map(c => <td key={c} className="w-c"><input className={`w-make ${num(val[r.code]?.[c]) ? 'on' : ''}`} inputMode="numeric" placeholder="·" aria-label={`${r.code} ${sizeLabel(c)} pieces`} value={val[r.code]?.[c] ?? ''} onChange={e => set(r.code, c, e.target.value)} onFocus={e => e.target.select()} /></td>)}
+              <td className="num w-total">{fmtNum(sumSizes(val[r.code]))}</td></tr>
+          ))}</tbody>
+          <tfoot><tr><td colSpan={2}>Total, {codesText(rows.length)}</td>{cols.map(c => <td key={c} className="w-c">{fmtNum(rows.reduce((a, r) => a + num(val[r.code]?.[c]), 0))}</td>)}<td className="num">{fmtNum(total)}</td></tr></tfoot>
+        </table>
+      </div>
+      <div className="w-foot">
+        <label className="field" style={{ flex: 1 }}><span>Note for the factory</span><input className="input" value={note} onChange={e => setNote(e.target.value)} /></label>
+        <button type="button" className="btn btn-primary" disabled={busy || !total} onClick={save}><FileText size={15} /> Make requisition and print, {pcs(total)}</button>
+      </div>
+    </>
+  );
+}
+
+// Requisitions already made, with how much of each has come back from the factory
+function RequisitionList({ w, title, openOnly }) {
+  const { currentUser, deleteRecord } = useERP();
+  const [open, setOpen] = useState(null);
+  const list = w.requisitions.filter(q => !openOnly || q.received < q.qty);
+  if (openOnly && !list.length) return null;
+  return (
+    <Card>
+      <SectionHead icon={ClipboardList} title={title} sub="Click one to see its codes. It is ticked off as the warehouse receives the pieces." />
+      {list.length === 0 ? <div className="x-empty">No requisition made yet</div> : <div className="w-reqs">{list.map(q => {
+        const done = Math.min(100, Math.round((q.received / Math.max(1, q.qty)) * 100));
+        const cols = sortSizes(q.lines.flatMap(l => Object.keys(l.sizes)), w.baseSizes);
+        return (
+          <div key={q.id} className="w-req">
+            <div className="w-req-head">
+              <button type="button" aria-expanded={open === q.id} onClick={() => setOpen(open === q.id ? null : q.id)}>
+                <b>{q.no}</b><span>{q.date}<small>{codesText(q.lines.length)}</small></span><span className="w-left"><div><i style={{ width: `${done}%` }} /></div><span>{done}%</span></span><strong>{pcs(q.qty)}<small>{q.received >= q.qty ? 'all received' : `${fmtNum(q.qty - q.received)} to come`}</small></strong><ChevronDown size={18} className={`w-chev ${open === q.id ? 'up' : ''}`} />
+              </button>
+              <div className="w-rowacts"><button type="button" className="x-icon-btn" title="Print or save as PDF" aria-label={`Print requisition ${q.no}`} onClick={() => printRequisition(q, w)}><Printer size={14} /></button><button type="button" className="x-icon-btn" title="Excel (CSV)" aria-label={`Download requisition ${q.no}`} onClick={() => csvRequisition(q, w)}><Download size={14} /></button>{currentUser.isBoss && <button type="button" className="x-icon-btn red" title="Delete (Boss only)" aria-label={`Delete requisition ${q.no}`} onClick={() => window.confirm(`Delete requisition ${q.no}? Its pieces go back to the "to make" list.`) && deleteRecord(q.id, true)}><Trash2 size={14} /></button>}</div>
+            </div>
+            {open === q.id && <div className="table-wrap"><table className="erp-table"><thead><tr><th>Code</th><th>Style</th>{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">Total</th><th className="num">To come</th></tr></thead>
+              <tbody>{q.lines.map((l, i) => <tr key={i}><td className="w-codecell">{l.code}</td><td>{pName(w.byCode[l.code]?.product || l.product)}</td>{cols.map(c => <td key={c} className="w-c">{l.sizes[c] ? fmtNum(l.sizes[c]) : '·'}</td>)}<td className="num"><b>{fmtNum(sumSizes(l.sizes))}</b></td><td className="num">{fmtNum(sumSizes(l.left))}</td></tr>)}</tbody></table>{q.note && <div className="w-muted" style={{ padding: 12 }}>Note: {q.note}</div>}</div>}
+          </div>
+        );
+      })}</div>}
+    </Card>
+  );
+}
+
+function RequisitionTab({ w }) {
+  const { workDate } = useERP();
+  const rows = w.rows.filter(r => sumSizes(r.toMake)).sort((a, b) => sumSizes(b.toMake) - sumSizes(a.toMake));
+  const day = dayOrders(w.moves, workDate);
+  const sum = (k) => day.reduce((a, r) => a + sumSizes(r[k]), 0);
+  const asked = w.requisitions.reduce((a, q) => a + Math.max(0, q.qty - q.received), 0);
+  return (
+    <>
+      <div className="w-totals">{[[`Ordered ${workDate}`, sum('ordered')], ['From stock', sum('stock')], ['Had to be made', sum('make')], ['At the factory now', asked], ['Not on a requisition yet', rows.reduce((a, r) => a + sumSizes(r.toMake), 0)]].map(([l, v], i) => <div key={l} className={i === 4 ? 'last' : ''}><span>{l}</span><b><Count value={v} /></b><small>pcs</small></div>)}</div>
+      <Card>
+        <SectionHead icon={Factory} title="New requisition" sub="Ordered, not in stock and not asked from the factory yet. Change a number if you want more or fewer." />
+        {rows.length ? <NewRequisition key={rows.map(r => `${r.code}${sizeText(r.toMake)}`).join()} w={w} rows={rows} /> : <div className="w-none"><Check size={26} /><b>Nothing new to make</b><span>Every order is covered by stock or by a requisition</span></div>}
+      </Card>
+      <RequisitionList w={w} title="Requisitions made" />
+      <Card>
+        <SectionHead icon={ShoppingCart} title={`Orders of ${workDate}, code by code`} sub="What was ordered, what came from stock and what had to be made. Pick another day in the calendar above."
+          right={day.length > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => downloadCsv(`orders-${workDate}.csv`, ['Code', 'Style', 'Ordered', 'Ordered pcs', 'From stock', 'From stock pcs', 'To make', 'To make pcs'], day.map(r => [r.code, pName(r.product), ...['ordered', 'stock', 'make'].flatMap(k => [sizeText(r[k]), sumSizes(r[k])])]))}><Download size={14} /> CSV</button>} />
+        <div className="table-wrap" style={{ maxHeight: 520, overflowY: 'auto' }}>
+          <table className="erp-table"><thead><tr><th>Code</th><th>Style</th><th>Ordered</th><th className="num">Pcs</th><th>From stock</th><th className="num">Pcs</th><th>To make</th><th className="num">Pcs</th></tr></thead>
+            <tbody>{day.length === 0 ? <tr><td colSpan={8} className="empty">No orders on this day</td></tr> : day.map(r => (
+              <tr key={r.code}><td className="w-codecell">{r.code}</td><td>{pName(r.product)}</td>{['ordered', 'stock', 'make'].map(k => <React.Fragment key={k}><td>{sumSizes(r[k]) ? <SizeBadges sizes={r[k]} /> : '—'}</td><td className="num"><b className={k === 'make' && sumSizes(r[k]) ? 'w-red' : ''}>{fmtNum(sumSizes(r[k]))}</b></td></React.Fragment>)}</tr>
+            ))}</tbody>
+            {day.length > 1 && <tfoot><tr><td colSpan={2}>Total, {codesText(day.length)}</td><td /><td className="num">{fmtNum(sum('ordered'))}</td><td /><td className="num">{fmtNum(sum('stock'))}</td><td /><td className="num">{fmtNum(sum('make'))}</td></tr></tfoot>}
+          </table>
+        </div>
+      </Card>
+    </>
   );
 }
 
@@ -988,7 +1103,7 @@ function CountModal({ w, initialCode = '', onClose }) {
   sizes.forEach(s => { const d = num(val[s]) - num(row?.sizes[s]?.stock); if (d) delta[s] = d; });
   const net = sumSizes(delta);
   const moved = Object.keys(delta).length > 0;
-  const repriced = num(price.regular) !== num(row?.regular) || num(price.discount) !== num(row?.discount);
+  const repriced = num(price.regular) !== num(row?.regular) || num(price.discount) !== num(row?.discount) || (!!row && product !== row.product);
   const wrong = priceError(price);
   return (
     <Modal wide title={`Edit stock and price — ${w.brand}`} sub="Enter what is really on the shelf now, and the prices of this code" onClose={onClose}>
@@ -996,23 +1111,24 @@ function CountModal({ w, initialCode = '', onClose }) {
         e.preventDefault();
         if (moved && !window.confirm(`Code ${normCode(code)}: stock ${fmtNum(row?.stock || 0)} → ${pcs((row?.stock || 0) + net)}. Save?`)) return;
         run(async () => {
-          if (repriced && !await savePrice(code, price)) return;
-          const ok = !moved || await addRecord('wh_adjust', { date: workDate, brand: w.brand, code: normCode(code), product: row?.product || product, sizes: delta, qty: net, note: note || (row ? 'Set by hand' : 'Opening stock'), by: currentUser.name });
+          if (repriced && !await savePrice(code, price, row ? product : '')) return;
+          const ok = !moved || await addRecord('wh_adjust', { date: workDate, brand: w.brand, code: normCode(code), product, sizes: delta, qty: net, note: note || (row ? 'Set by hand' : 'Opening stock'), by: currentUser.name });
           if (ok) { notify(`Code ${normCode(code)} saved ✓`, 'ok'); if (initialCode) onClose(); else { setCode(''); setVal({}); setPrice(priceOf()); setNote(''); setByHand(false); } }
         });
       }}>
         <CodeList rows={w.rows} />
         <div className="w-two">
           <label className="field"><span>Code *</span><input className="input w-code" list="wh-codes" required value={code} onChange={e => { const was = row; const r = w.byCode[normCode(e.target.value)]; setCode(e.target.value); setByHand(false); if (r) { setVal(fill(e.target.value)); setProduct(r.product); setPrice(priceOf(r)); } else if (was) { setVal({}); setPrice(priceOf()); } }} placeholder="e.g. 26-392" autoComplete="off" /></label>
-          <label className="field"><span>Category *</span>{row && row.product ? <input className="input" value={pName(row.product)} disabled /> : <ProductSelect required value={product} onChange={setProduct} />}</label>
+          <label className="field"><span>Category *</span><ProductSelect required value={product} onChange={setProduct} /></label>
           <PriceFields value={price} onChange={setPrice} />
           <label className="field"><span>Reason</span><input className="input" value={note} onChange={e => setNote(e.target.value)} placeholder={row ? 'Set by hand' : 'Opening stock'} /></label>
         </div>
+        {row?.due > 0 && <div className="w-hint">{pcs(row.due)} of this code are ordered and waiting. Pieces you add go to those orders first.</div>}
         {loose > 0 && <div className="w-hint">{pcs(loose)} have no size yet. Type the pieces of each size — "No size" goes down by itself.</div>}
         <SizeGrid sizes={sizes} value={val} onChange={change} allowZero />
         {wrong && <div className="w-alert"><AlertTriangle size={15} /> {wrong}</div>}
         <div className="w-foot end">
-          <span className="w-muted">{moved ? `Change: ${Object.entries(delta).map(([s, v]) => `${sizeLabel(s)} ${v > 0 ? '+' : ''}${v}`).join(', ')} • total ${net > 0 ? '+' : ''}${net}` : repriced ? 'Price changed, stock stays the same' : 'No change'}</span>
+          <span className="w-muted">{moved ? `Change: ${Object.entries(delta).map(([s, v]) => `${sizeLabel(s)} ${v > 0 ? '+' : ''}${v}`).join(', ')} • total ${net > 0 ? '+' : ''}${net}` : repriced ? 'Stock stays the same' : 'No change'}</span>
           <button type="submit" className="btn btn-primary" disabled={busy || !!wrong || !(moved || (repriced && row))}><Check size={15} /> Save</button>
         </div>
       </form>
@@ -1119,7 +1235,7 @@ function ProductList({ w, metric, groups, search, onCode, onEntry, onEdit }) {
                     <tr key={c.code} className="w-row" tabIndex={0} onClick={() => onCode(c.code)} onKeyDown={e => { if (e.key === 'Enter') onCode(c.code); }}>
                       <td className="w-codecell">{c.code}</td>
                       {isStock ? <StockCells r={c} cols={cols} low={w.low} /> : cols.map(s => <td key={s} className="w-c">{c.sizes[s] ? <span className="w-cell plain">{fmtNum(c.sizes[s])}</span> : <span className="w-cell none">·</span>}</td>)}
-                      <td className="num w-total">{fmtNum(c.qty)}</td>
+                      <td className="num w-total">{fmtNum(c.qty)}{isStock && c.due > 0 && <small className="w-due">{fmtNum(c.due)} to make</small>}</td>
                       {isStock && <><td className="num">{c.regular ? <span className={c.discount ? 'w-old' : 'w-now'}>{tk(c.regular)}</span> : '—'}</td><td className="num">{c.discount ? <span className="w-now">{tk(c.discount)}</span> : '—'}</td><td><div className="w-left"><div><i className={c.left <= 15 ? 'red' : c.left <= 40 ? 'amber' : ''} style={{ width: `${Math.max(0, Math.min(100, c.left))}%` }} /></div><span>{c.left}%</span></div></td><td className="num">{fmtNum(c.sold)}</td></>}
                       {!isStock && <td className="num"><b>{fmtNum(w.byCode[c.code]?.stock || 0)}</b></td>}
                       <td className="num">{fmtNum(w.byCode[c.code]?.returned || 0)}</td>
@@ -1201,13 +1317,14 @@ function StockBoard({ w, all, go }) {
   const base = live.reduce((a, r) => a + r.base, 0);
   const byHand = live.reduce((a, r) => a + r.byHand + r.adjusted, 0);
   const fromFactory = live.reduce((a, r) => a + r.received - r.byHand, 0);
-  const out = live.reduce((a, r) => a + r.sold + r.shop + r.other + r.office - r.returned, 0);
+  const out = live.reduce((a, r) => a + r.sold + r.shop + r.other + r.office - r.returned - r.due, 0);
   const worth = live.reduce((a, r) => a + Math.max(0, r.stock) * r.price, 0);
   const leftPct = base > 0 ? Math.max(0, Math.min(100, Math.floor((stock / base) * 100))) : 0;
   const sum = (k) => (k === 'stock' ? stock : moves.filter(x => METRICS[k].types.includes(x.type)).reduce((a, x) => a + (x.type === 'cancel' || x.type === 'officeBack' ? -1 : 1) * x.qty, 0));
   const sizeTotals = sortSizes([...w.baseSizes, ...live.flatMap(r => Object.keys(r.sizes).filter(s => r.sizes[s].stock))], w.baseSizes).map(s => [s, live.reduce((a, r) => a + num(r.sizes[s]?.stock), 0)]);
   const isLow = (r) => Object.entries(r.sizes).some(([s, v]) => s !== NO_SIZE && (v.received || v.adjusted || v.sold) && v.stock <= w.low);
-  const below = live.flatMap(r => Object.entries(r.sizes).filter(([, v]) => v.stock < 0).map(([s, v]) => `${r.code} ${sizeLabel(s)} (${v.stock})`));
+  const due = w.rows.reduce((a, r) => a + r.due, 0);
+  const toMake = w.rows.reduce((a, r) => a + sumSizes(r.toMake), 0);
 
   let groups;
   if (metric === 'stock') {
@@ -1233,7 +1350,7 @@ function StockBoard({ w, all, go }) {
   return (
     <>
       {w.pending.length > 0 && <button type="button" className="w-waiting" onClick={() => go('receive')}><Truck size={18} /><span><b>{w.pending.length} {w.pending.length === 1 ? 'delivery' : 'deliveries'}</b> from the factory waiting — {pcs(w.pending.reduce((a, x) => a + num(x.qty), 0))}</span><em>Receive <ArrowRight size={15} /></em></button>}
-      {below.length > 0 && <div className="w-alert"><AlertTriangle size={15} /> More pieces went out than came in: {below.slice(0, 6).join(', ')}{below.length > 6 ? ` and ${below.length - 6} more` : ''}. Use Edit stock on these codes to correct them.</div>}
+      {due > 0 && <button type="button" className="w-waiting make" onClick={() => go('requisition')}><FileText size={18} /><span><b>{pcs(due)}</b> are ordered but not in stock{toMake > 0 ? <> — <b>{pcs(toMake)}</b> not on a requisition yet</> : ', all on a requisition'}</span><em>Requisition <ArrowRight size={15} /></em></button>}
 
       <div className={`w-hero ${BRAND_LOOK[w.brand].cls}`}>
         <div className="w-hero-main">
@@ -1351,10 +1468,11 @@ export function WarehouseDesk() {
       <NoticeBoard />
       <AssignedInbox role="warehouse" />
       <BrandSwitch all={all} value={brand} onChange={choose} />
-      <MiniTabs value={tab} onChange={setTab} max={8} tabs={[
+      <MiniTabs value={tab} onChange={setTab} max={9} tabs={[
         { id: 'stock', label: 'Dashboard', icon: Boxes },
         { id: 'receive', label: 'Receive', icon: PackageCheck, count: w.pending.length },
         { id: 'sale', label: 'Orders', icon: ShoppingCart },
+        { id: 'requisition', label: 'Requisition', icon: FileText, count: w.rows.filter(r => sumSizes(r.toMake)).length || undefined },
         { id: 'return', label: 'Returns', icon: Undo2 },
         { id: 'shop', label: 'To shops', icon: Store },
         { id: 'office', label: 'Head office', icon: Building2, count: w.atOffice.length || undefined },
@@ -1375,6 +1493,7 @@ export function WarehouseDesk() {
           </>
         )}
         {tab === 'sale' && <SaleTab w={w} />}
+        {tab === 'requisition' && <RequisitionTab w={w} />}
         {tab === 'return' && <ReturnTab w={w} />}
         {TAKE[tab] && <TakeOutTab w={w} kind={tab} />}
         {tab === 'history' && <HistoryTab w={w} />}
@@ -1472,6 +1591,12 @@ export const STOCK_CSS = `
   .w-price s, .w-old { color: var(--muted); text-decoration: line-through; } .w-now, .w-price b { font-weight: 800; color: var(--text-strong); font-family: var(--font-num); } .w-worth { font-size: 14px; color: var(--muted); } .w-worth b { color: var(--text-strong); font-size: 17px; }
   .w-code-price { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 12px; } .w-code-price > div { display: flex; gap: 22px; font-size: 13.5px; color: var(--muted); } .w-code-price b { font-size: 16px; color: var(--text-strong); font-family: var(--font-num); }
   .w-label-top { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 16px; } .w-label-top > div { flex: 1; min-width: 220px; } .w-label-view { border: 1px solid var(--border-strong); border-radius: 6px; background: #fff; }
+  .w-size.soft { border-color: #E3A73B; background: #FFFBEB; } .w-size.soft small { color: #8A4B08; font-weight: 700; } .w-due { display: block; font-size: 12px; color: var(--red); white-space: nowrap; } .w-red { color: var(--red); }
+  .w-waiting.make { background: #FFF1F2; border-color: #F5B5BE; color: #8F1230; }
+  .w-make { width: 62px; height: 38px; text-align: center; font: inherit; font-size: 15px; font-weight: 800; font-family: var(--font-num); border: 1px solid #D9E1EB; border-radius: 9px; background: #fff; color: var(--text-strong); } .w-make.on { border-color: #86B0FB; background: #F5F9FF; } .w-make:focus { outline: 3px solid rgba(59,130,246,.35); }
+  .w-reqs { display: flex; flex-direction: column; gap: 10px; } .w-req { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; } .w-req > .table-wrap { margin: 0 14px 14px; }
+  .w-req-head { display: flex; align-items: center; gap: 12px; padding-right: 14px; } .w-req-head > button { flex: 1; min-width: 0; display: grid; grid-template-columns: 90px 130px 1fr auto 20px; gap: 16px; align-items: center; font: inherit; text-align: left; cursor: pointer; border: 0; background: transparent; padding: 13px 16px; color: var(--text); } .w-req-head > button:focus-visible { outline: 3px solid rgba(59,130,246,.5); outline-offset: -3px; }
+  .w-req-head > button > b { font-size: 16px; font-family: var(--font-num); color: var(--text-strong); } .w-req-head small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); } .w-req-head strong { text-align: right; font-family: var(--font-num); color: var(--text-strong); } .w-chev.up { transform: rotate(180deg); }
   .w-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 12px; }
   .w-acts button { display: flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; padding: 11px 10px; border-radius: 12px; border: 1px solid #C9D8F6; background: #F5F9FF; color: var(--primary); } .w-acts button:hover { background: #E8F0FF; }
   .w-empties button:focus-visible, .w-acts button:focus-visible { outline: 3px solid rgba(59,130,246,.5); outline-offset: 2px; }
@@ -1526,6 +1651,7 @@ export const STOCK_CSS = `
     .w-brands { gap: 8px; } .w-brand { flex-wrap: wrap; gap: 8px; padding: 12px; } .w-brand .w-mark { width: 34px; height: 34px; } .w-brand-name { font-size: 14.5px; flex-basis: 60%; } .w-brand-name small { font-size: 12px; } .w-brand-qty { width: 100%; font-size: 20px; }
     .w-cards { grid-template-columns: 1fr 1fr; } .w-hero { padding: 18px; } .w-hero-main > b { font-size: 40px; } .w-pipe > div { width: 64px; } .w-pipe b { font-size: 15px; }
     .w-day:nth-child(4n) small { visibility: hidden; }
+    .w-req-head { flex-wrap: wrap; padding: 0 12px 12px 0; } .w-req-head > button { flex-basis: 100%; grid-template-columns: auto 1fr auto 20px; gap: 10px; } .w-req-head > button > .w-left { display: none; }
     .w-prod-head { grid-template-columns: 1fr auto 20px; gap: 10px; padding: 12px 14px; } .w-prod-bar, .w-prod-share { display: none; } .w-drop-in > .table-wrap { margin: 0 8px 8px; }
     .w-size { width: calc(33.33% - 7px); } .w-line-top .field { width: 100%; } .w-foot .btn { width: 100%; }
   }

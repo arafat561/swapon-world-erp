@@ -1,9 +1,9 @@
 // POST /api/order-sync — the order software calls this whenever the status or the items of an order change.
-// Completed order → pieces leave warehouse stock. Cancelled order → the same pieces go back.
+// Completed order → pieces leave warehouse stock; what is not in stock goes to the requisition. Cancelled order → the same pieces go back.
 // Any status before completed (processing, pending, on hold) changes nothing.
 // Sending the same order again is safe: nothing is deducted twice.
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { BRANDS, CANCELLED, RETURNED, isFinal, normBrand, brandOf, normCode, normInvoice, normSize, cleanSizes, sumSizes } from '../src/erp/stock.js';
+import { BRANDS, CANCELLED, RETURNED, isFinal, normBrand, brandOf, normCode, normInvoice, normSize, cleanSizes, sumSizes, findCode, findSizes, leadQty, guessCategory } from '../src/erp/stock.js';
 
 const DB = 'https://ndaxzdzkotubloaehpqe.supabase.co/rest/v1/tasks';
 const DB_KEY = 'sb_publishable_SyY1YxpTqsdD0-azaXRQiw_yJMnC4bO'; // same public key the ERP page uses
@@ -18,12 +18,14 @@ const dhakaDay = () => new Date(Date.now() + 6 * 3600e3).toISOString().slice(0, 
 function readItems(list) {
   const out = {};
   for (const it of Array.isArray(list) ? list : []) {
-    const code = normCode(it.code ?? it.sku);
-    const qty = Number(it.qty ?? it.quantity ?? 1);
+    const name = String(it.name ?? '').slice(0, 200);
+    const inName = it.code || it.sku ? null : findCode(name, []); // "Bomber Jacket-26700J (S:XL)"
+    const code = normCode(it.code || it.sku || inName?.code);
+    const qty = Number(it.qty ?? it.quantity ?? (leadQty(name) || 1));
     if (!code || code.length > 40) return { error: 'every item needs a product code' };
     if (!Number.isInteger(qty) || qty < 1 || qty > 10000) return { error: `item ${code}: qty must be a whole number from 1` };
-    const size = normSize(String(it.size ?? '').slice(0, 20));
-    out[code] = out[code] || { code, product: '', sizes: {} };
+    const size = normSize(String(it.size || (inName ? Object.keys(findSizes(inName.rest.replace(/^\s*\d+\s*X\s/i, ' '), ['S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'], 1))[0] : '') || '').slice(0, 20));
+    out[code] = out[code] || { code, product: guessCategory(name), sizes: {} };
     out[code].sizes[size] = (out[code].sizes[size] || 0) + qty;
   }
   const items = Object.values(out);

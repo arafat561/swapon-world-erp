@@ -14,6 +14,19 @@ export const BRANDS = ["Swapon's World", 'Stone Rose'];
 export const normBrand = (b) => (/stone|rose/i.test(b || '') ? BRANDS[1] : /swapon/i.test(b || '') ? BRANDS[0] : '');
 export const brandOf = (rec) => normBrand(rec && rec.brand) || BRANDS[0];
 
+// Categories are saved in Bangla for the factory pages; these are their English names
+export const CATEGORY_EN = {
+  'পাঞ্জাবি': 'Panjabi', 'ট্রাউজার': 'Trouser', 'পলো': 'Polo', 'শার্ট': 'Shirt', 'ট্র্যাকস্যুট': 'Tracksuit', 'জগার্স': 'Joggers', 'জ্যাকেট': 'Jacket',
+  'টি-শার্ট': 'T-Shirt', 'সোয়েটশার্ট': 'Sweatshirt', 'হুডি': 'Hoodie', 'কামিজ': 'Kameez', 'ধুতি': 'Dhuti',
+};
+// "Mens Classic Bomber Jacket-26700J" → Jacket. The most telling word wins, so a polo shirt is a Polo, not a Shirt.
+export function guessCategory(name, categories = Object.keys(CATEGORY_EN)) {
+  const flat = (x) => String(x || '').toLowerCase().replace(/[^a-z\u0980-\u09ff]/g, '').replace(/punjabi/g, 'panjabi').replace(/hoody/g, 'hoodie');
+  const text = flat(name);
+  const hits = categories.flatMap((c) => [c, CATEGORY_EN[c]].filter(Boolean).map(flat).flatMap((w) => [w, w.replace(/s$/, '')]).filter((w) => w.length > 2 && text.includes(w)).map((w) => [c, w === 'shirt' || w === 'শার্ট' ? 1 : w.length]));
+  return hits.sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+}
+
 const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
 const BN = '০১২৩৪৫৬৭৮৯';
 export const toLatin = (s) => String(s ?? '').replace(/[০-৯]/g, (d) => BN.indexOf(d));
@@ -60,7 +73,11 @@ const blank = () => ({ sent: 0, sorted: 0, received: 0, sold: 0, returned: 0, da
 // What a piece really sells for: the discount price when there is one
 export const sellPrice = (p) => (n(p.discount) > 0 ? n(p.discount) : n(p.regular));
 
-export function buildStock({ sends = [], recv = [], sales = [], cancels = [], returns = [], disp = [], others = [], office = [], officeBack = [], adjust = [], items = [] }) {
+//
+// Orders may ask for more than there is. While counting, a size then goes below zero; at the end that
+// shortage is shown as `due` (pieces that must be made) and the stock itself as zero. Pieces that come
+// in later fill the shortage first.
+export function buildStock({ sends = [], recv = [], sales = [], cancels = [], returns = [], disp = [], others = [], office = [], officeBack = [], adjust = [], items = [], requisitions = [] }) {
   const codes = {};
   const moves = [];
   const get = (code, product) => {
@@ -69,12 +86,25 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
     if (product && !codes[k].product) codes[k].product = product;
     return codes[k];
   };
+  // Requisitions given to the factory, oldest first; what is received is ticked off against them
+  const reqs = [];
+  const fillRequisitions = (code, size, qty) => {
+    let rest = qty;
+    reqs.forEach((q) => q.lines.filter((l) => l.code === code).forEach((l) => {
+      (size === NO_SIZE ? Object.keys(l.left) : [size]).forEach((s) => {
+        const take = Math.min(rest, n(l.left[s]));
+        if (take > 0) { l.left[s] -= take; rest -= take; q.received += take; }
+      });
+    }));
+  };
   const put = (type, rec, item, extra = {}) => {
     const sizes = item.sizes;
     const row = get(item.code, item.product);
     const [col, dir, colDir] = EFFECT[type];
+    const short = {};
     Object.entries(sizes).forEach(([s, v]) => {
       const c = row.sizes[s] = row.sizes[s] || blank();
+      const before = c.stock;
       c[col] += colDir * v; c.stock += dir * v;
       row[col] += colDir * v; row.stock += dir * v;
       // Old stock has no sizes written. When a size runs out, the rest is taken from those pieces,
@@ -84,9 +114,21 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
         const take = Math.min(v, -c.stock, loose.stock);
         c.stock += take; c.sorted += take; loose.stock -= take; loose.sorted -= take;
       }
+      // ...and size-less pieces that come in cover the sizes that orders are waiting for
+      if (dir > 0 && s === NO_SIZE) {
+        Object.entries(row.sizes).forEach(([other, o]) => {
+          if (other === NO_SIZE || o.stock >= 0 || c.stock <= 0) return;
+          const take = Math.min(-o.stock, c.stock);
+          o.stock += take; o.sorted += take; c.stock -= take; c.sorted -= take;
+        });
+      }
+      if (type === 'sale') { const gap = Math.max(0, -c.stock) - Math.max(0, -before); if (gap > 0) short[s] = gap; }
+      if (type === 'receive') fillRequisitions(row.code, s, v);
       if (type === 'shop') row.shops[rec.shop || '—'] = (row.shops[rec.shop || '—'] || 0) + v;
     });
-    moves.push({ type, dir, id: rec._id, date: rec.date, code: row.code, product: item.product || row.product, sizes, qty: sumSizes(sizes), amount: n(rec.unitPrice) * sumSizes(sizes), by: rec.by, edited: rec.editedOn ? `${rec.editedBy || ''} ${rec.editedOn}`.trim() : '', ...extra });
+    const move = { type, dir, short, id: rec._id, date: rec.date, code: row.code, product: item.product || row.product, sizes, qty: sumSizes(sizes), amount: n(rec.unitPrice) * sumSizes(sizes), by: rec.by, edited: rec.editedOn ? `${rec.editedBy || ''} ${rec.editedOn}`.trim() : '', ...extra };
+    moves.push(move);
+    return move;
   };
   const simple = {
     send: (r) => [r, 'qty', { note: r.note }], receive: (r) => [r, 'qtyReceived', { note: r.note, byHand: !!r.manual }], adjust: (r) => [r, 'qty', { note: r.note }],
@@ -101,10 +143,14 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
   const atOffice = {}; // every head office entry, with what has come back from it
   const left = (line) => Object.fromEntries(Object.entries(line.sizes).map(([s, v]) => [s, v - n(line.back[s])]).filter(([, v]) => v > 0));
   const giveBack = (line, sizes) => Object.entries(sizes).forEach(([s, v]) => { line.back[s] = n(line.back[s]) + v; });
-  [...sends.map((r) => ['send', r]), ...recv.map((r) => ['receive', r]), ...adjust.map((r) => ['adjust', r]), ...disp.map((r) => ['shop', r]), ...others.map((r) => ['other', r]), ...office.map((r) => ['office', r]), ...officeBack.map((r) => ['officeBack', r]),
+  [...sends.map((r) => ['send', r]), ...recv.map((r) => ['receive', r]), ...adjust.map((r) => ['adjust', r]), ...disp.map((r) => ['shop', r]), ...others.map((r) => ['other', r]), ...office.map((r) => ['office', r]), ...officeBack.map((r) => ['officeBack', r]), ...requisitions.map((r) => ['requisition', r]),
     ...sales.map((r) => ['sale', r]), ...cancels.map((r) => ['cancel', r]), ...returns.map((r) => ['return', r])]
     .sort((a, b) => a[1]._id - b[1]._id).forEach(([kind, r]) => {
-      if (simple[kind]) {
+      if (kind === 'requisition') {
+        const lines = (r.lines || []).map((l) => ({ code: normCode(l.code), product: l.product, sizes: cleanSizes(l.sizes), left: cleanSizes(l.sizes) }));
+        reqs.push({ id: r._id, no: r.no, date: r.date, by: r.by, note: r.note, lines, qty: lines.reduce((a, l) => a + sumSizes(l.sizes), 0), received: 0 });
+        lines.forEach((l) => get(l.code, l.product));
+      } else if (simple[kind]) {
         const [rec, qtyKey, extra] = simple[kind](r);
         put(kind, rec, { code: r.code, product: r.product, sizes: sizesOf(r, qtyKey) }, extra);
         if (extra.byHand) get(r.code).byHand += n(r.qtyReceived);
@@ -120,12 +166,12 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
         (r.orders || []).forEach((o, orderNo) => {
           const inv = normInvoice(o.invoice);
           if (inv && invoices[inv] && !invoices[inv].cancelled) return;
-          const rec = { invoice: inv, date: r.date, source: r.source, items: [], cancelled: false };
+          const rec = { invoice: inv, date: r.date, source: r.source, items: [], moves: [], cancelled: false };
           if (inv) invoices[inv] = rec;
           (o.items || []).forEach((it, itemNo) => {
             const item = { code: normCode(it.code), product: it.product, sizes: cleanSizes(it.sizes) };
             rec.items.push({ ...item, back: {} });
-            put('sale', r, item, { invoice: inv, place: r.source, note: r.note, orderNo, itemNo });
+            rec.moves.push(put('sale', r, item, { invoice: inv, place: r.source, note: r.note, orderNo, itemNo }));
           });
         });
       } else if (kind === 'cancel') {
@@ -133,6 +179,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
           const rec = invoices[normInvoice(o.invoice)];
           if (!rec || rec.cancelled) return;
           rec.cancelled = true;
+          rec.moves.forEach((m) => { m.void = true; }); // no longer part of that day's orders
           rec.items.forEach((line) => { // only what has not come back already
             const sizes = left(line);
             if (sumSizes(sizes)) put('cancel', r, { ...line, sizes }, { invoice: rec.invoice, place: rec.source, note: r.note });
@@ -157,15 +204,26 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
 
   // Prices are kept once per code; the newest entry counts
   const prices = {};
-  [...items].sort((a, b) => a._id - b._id).forEach((i) => { prices[normCode(i.code)] = { itemId: i._id, regular: n(i.regular), discount: n(i.discount) }; });
+  [...items].sort((a, b) => a._id - b._id).forEach((i) => { prices[normCode(i.code)] = { itemId: i._id, regular: n(i.regular), discount: n(i.discount) }; if (i.product && codes[normCode(i.code)]) codes[normCode(i.code)].product = i.product; });
+  const asked = {}; // still to come from the factory, by code and size
+  reqs.forEach((q) => q.lines.forEach((l) => Object.entries(l.left).forEach(([s, v]) => { const k = `${l.code}|${s}`; asked[k] = n(asked[k]) + v; })));
   const rows = Object.values(codes).map((r) => {
+    const toMake = {}; // waiting for and not on any requisition yet
+    let due = 0;
+    Object.entries(r.sizes).forEach(([s, c]) => {
+      c.due = Math.max(0, -c.stock); c.stock = Math.max(0, c.stock); due += c.due;
+      const open = c.due - n(asked[`${r.code}|${s}`]);
+      if (open > 0) toMake[s] = open;
+    });
+    r.stock = Object.values(r.sizes).reduce((a, c) => a + c.stock, 0); r.due = due; r.toMake = toMake;
     const base = r.received + r.adjusted;
     const p = prices[r.code] || { itemId: null, regular: 0, discount: 0 };
     return { ...r, ...p, price: sellPrice(p), diff: r.received - r.byHand - r.sent, base, left: base > 0 ? Math.round((r.stock / base) * 100) : 0 };
   }).sort((a, b) => b.stock - a.stock || a.code.localeCompare(b.code));
   const byCode = Object.fromEntries(rows.map((r) => [r.code, r]));
+  moves.forEach((m) => { m.product = byCode[m.code].product || m.product; });
   moves.sort((a, b) => b.id - a.id);
-  return { rows, byCode, moves, invoices, atOffice: Object.values(atOffice).map((x) => ({ ...x, left: left(x) })).filter((x) => sumSizes(x.left)).sort((a, b) => b.id - a.id) };
+  return { rows, byCode, moves, invoices, requisitions: reqs.reverse(), atOffice: Object.values(atOffice).map((x) => ({ ...x, left: left(x) })).filter((x) => sumSizes(x.left)).sort((a, b) => b.id - a.id) };
 }
 
 // Splits every list by brand, then works out each brand's stock on its own
@@ -175,6 +233,16 @@ export function buildBrands(data) {
 
 // Adds movements up into product → code → size. Cancelled orders are taken off the sales,
 // and pieces that came back from the head office are taken off the head office.
+// The orders of one day per code: what was asked for, what came from stock and what has to be made
+export function dayOrders(moves, date) {
+  const out = {};
+  moves.filter((m) => m.type === 'sale' && !m.void && m.date === date).forEach((m) => {
+    const r = out[m.code] = out[m.code] || { code: m.code, product: m.product, ordered: {}, make: {}, stock: {} };
+    Object.entries(m.sizes).forEach(([s, v]) => { const gap = n(m.short[s]); r.ordered[s] = n(r.ordered[s]) + v; r.make[s] = n(r.make[s]) + gap; r.stock[s] = n(r.stock[s]) + v - gap; });
+  });
+  return Object.values(out).sort((a, b) => sumSizes(b.make) - sumSizes(a.make) || a.code.localeCompare(b.code));
+}
+
 export function groupMoves(moves, types) {
   const out = {};
   moves.forEach((m) => {
@@ -203,8 +271,14 @@ export function shortages(byCode, items) {
   return Object.entries(need).flatMap(([code, sizes]) => {
     const over = Object.entries(sizes).filter(([s, v]) => s !== NO_SIZE && v > ownOf(byCode, code, s));
     const borrowed = over.reduce((a, [s, v]) => a + v - ownOf(byCode, code, s), 0) + n(sizes[NO_SIZE]);
-    if (borrowed <= looseOf(byCode, code)) return [];
-    return (over.length ? over : [[NO_SIZE, sizes[NO_SIZE]]]).map(([size, want]) => ({ code, size, want, have: availOf(byCode, code, size) }));
+    let loose = looseOf(byCode, code);
+    if (borrowed <= loose) return [];
+    return (over.length ? over : [[NO_SIZE, sizes[NO_SIZE]]]).map(([size, want]) => {
+      const lacking = want - ownOf(byCode, code, size);
+      const gap = size === NO_SIZE ? lacking : lacking - Math.min(lacking, loose);
+      loose = Math.max(0, loose - lacking);
+      return { code, size, want, gap, have: availOf(byCode, code, size) };
+    });
   });
 }
 
@@ -240,18 +314,21 @@ export function splitRows(text) {
 }
 
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function findCode(text, known) {
+export function findCode(text, known) {
   const t = toLatin(text).replace(/[–—−]/g, '-').toUpperCase();
   for (const k of known) {
     const m = t.match(new RegExp(`(^|[^A-Z0-9])(${escRe(k)})(?![A-Z0-9])`));
     if (m) { const at = m.index + m[1].length; return { code: k, rest: `${t.slice(0, at)} ${t.slice(at + k.length)}` }; }
   }
-  const g = t.match(/(^|[^A-Z0-9])(\d{2}-\d{2,5}[A-Z]?)(?![A-Z0-9])/);
+  const g = t.match(/(^|[^A-Z0-9])(\d{2}-\d{2,5}[A-Z]?|\d{4,6}[A-Z]{0,2})(?![A-Z0-9])/);
   if (g) { const at = g.index + g[1].length; return { code: g[2], rest: `${t.slice(0, at)} ${t.slice(at + g[2].length)}` }; }
   return null;
 }
+// "40 x Bomber Jacket" → 40
+export const leadQty = (text) => Number(toLatin(text).match(/^\s*(\d{1,4})\s*[x×]\s+\S/i)?.[1] || 0);
+
 // "M 2 L 1", "M-2, L-1", "(XL) x 2", "M" → { M: 2, L: 1 }
-function findSizes(text, sizes, fallbackQty) {
+export function findSizes(text, sizes, fallbackQty) {
   // "(S:XL)" means size XL, not one S and one XL
   const plain = toLatin(text).replace(/\bS(?:IZE)?\s*[:=]\s*([A-Z0-9]+)/gi, (all, x) => (sizes.includes(normSize(x)) ? ` ${x} ` : all));
   const toks = plain.toUpperCase().match(/[A-Z0-9]+/g) || [];
@@ -288,16 +365,17 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
       const parts = codeCell ? [codeCell] : c('product').split(/[\n;|]|,(?=\s*\D*\d{2,})/);
       const coded = parts.map((p) => findCode(p, codes) || (codeCell && normCode(codeCell) ? { code: normCode(codeCell), rest: '' } : null)).filter(Boolean);
       items = coded.map((f) => {
-        let sz = c('size') ? findSizes(c('size'), sizes, coded.length === 1 ? qty : 0) : {};
-        if (!sumSizes(sz)) sz = findSizes(`${f.rest} ${codeCell ? c('product').toUpperCase().replace(f.code, ' ') : ''}`, sizes, coded.length === 1 ? qty : 0);
-        return { code: f.code, sizes: sz };
+        const each = (coded.length === 1 ? qty : 0) || leadQty(f.rest);
+        let sz = c('size') ? findSizes(c('size'), sizes, each) : {};
+        if (!sumSizes(sz)) sz = findSizes(`${f.rest} ${codeCell ? c('product').toUpperCase().replace(f.code, ' ') : ''}`, sizes, each);
+        return { code: f.code, sizes: sz, name: c('product') || f.rest };
       });
     } else {
       const toks = toLatin(raw).trim().split(/\s+/);
       const firstIsCode = !!codes.includes(normCode(toks[0]));
       invoice = firstIsCode ? '' : normInvoice(toks[0]);
       const f = findCode(firstIsCode ? raw : toks.slice(1).join(' '), codes);
-      if (f) items = [{ code: f.code, sizes: findSizes(f.rest, sizes, 0) }];
+      if (f) items = [{ code: f.code, sizes: findSizes(f.rest, sizes, leadQty(f.rest)), name: f.rest }];
       status = raw;
     }
     if (invoice) last = invoice;
@@ -322,9 +400,11 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
   return orders;
 }
 
-// Decides, in order, which imported orders can be deducted (or put back) right now
+// Says, in order, what will happen to each imported order. Orders beyond the stock are taken too:
+// `make` is the part that has to be made.
 export function checkOrders(orders, { byCode, invoices }) {
   const taken = [];
+  const gap = (items) => shortages(byCode, items).reduce((a, x) => a + x.gap, 0);
   return orders.map((o) => {
     const live = o.invoice && invoices[o.invoice] && !invoices[o.invoice].cancelled;
     if (o.cancel) return live ? { ...o, items: invoices[o.invoice].items, state: 'cancel', why: 'Cancelled — pieces go back to stock' } : { ...o, state: 'skip', why: 'Cancelled — was never deducted' };
@@ -332,12 +412,11 @@ export function checkOrders(orders, { byCode, invoices }) {
     if (o.wait) return { ...o, state: 'wait', why: 'Not completed yet, stock stays the same' };
     if (live) return { ...o, state: 'dup', why: 'Already deducted' };
     if (o.problem) return { ...o, state: 'bad', why: o.problem };
-    const unknown = o.items.find((i) => !byCode[i.code]);
-    if (unknown) return { ...o, state: 'bad', why: `Code ${unknown.code} is not in stock` };
     const codes = o.items.map((i) => i.code);
-    const [x] = shortages(byCode, [...taken.filter((i) => codes.includes(i.code)), ...o.items]);
-    if (x) return { ...o, state: 'short', why: `${x.code} ${x.size}: need ${x.want} with the orders above, have ${x.have}` };
+    const same = taken.filter((i) => codes.includes(i.code));
+    const make = gap([...same, ...o.items]) - gap(same);
     taken.push(...o.items);
-    return { ...o, state: 'ok', why: 'Ready' };
+    const fresh = codes.filter((c) => !byCode[c]);
+    return make > 0 ? { ...o, state: 'make', make, why: `${make} pcs go to the requisition${fresh.length ? ` (${fresh.join(', ')}: new code)` : ''}` } : { ...o, state: 'ok', make: 0, why: 'In stock' };
   });
 }
