@@ -57,7 +57,10 @@ const EFFECT = {
 };
 const blank = () => ({ sent: 0, sorted: 0, received: 0, sold: 0, returned: 0, damaged: 0, shop: 0, other: 0, office: 0, adjusted: 0, stock: 0 });
 
-export function buildStock({ sends = [], recv = [], sales = [], cancels = [], returns = [], disp = [], others = [], office = [], officeBack = [], adjust = [] }) {
+// What a piece really sells for: the discount price when there is one
+export const sellPrice = (p) => (n(p.discount) > 0 ? n(p.discount) : n(p.regular));
+
+export function buildStock({ sends = [], recv = [], sales = [], cancels = [], returns = [], disp = [], others = [], office = [], officeBack = [], adjust = [], items = [] }) {
   const codes = {};
   const moves = [];
   const get = (code, product) => {
@@ -83,7 +86,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
       }
       if (type === 'shop') row.shops[rec.shop || '—'] = (row.shops[rec.shop || '—'] || 0) + v;
     });
-    moves.push({ type, dir, id: rec._id, date: rec.date, code: row.code, product: item.product || row.product, sizes, qty: sumSizes(sizes), by: rec.by, edited: rec.editedOn ? `${rec.editedBy || ''} ${rec.editedOn}`.trim() : '', ...extra });
+    moves.push({ type, dir, id: rec._id, date: rec.date, code: row.code, product: item.product || row.product, sizes, qty: sumSizes(sizes), amount: n(rec.unitPrice) * sumSizes(sizes), by: rec.by, edited: rec.editedOn ? `${rec.editedBy || ''} ${rec.editedOn}`.trim() : '', ...extra });
   };
   const simple = {
     send: (r) => [r, 'qty', { note: r.note }], receive: (r) => [r, 'qtyReceived', { note: r.note, byHand: !!r.manual }], adjust: (r) => [r, 'qty', { note: r.note }],
@@ -152,9 +155,13 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
       }
     });
 
+  // Prices are kept once per code; the newest entry counts
+  const prices = {};
+  [...items].sort((a, b) => a._id - b._id).forEach((i) => { prices[normCode(i.code)] = { itemId: i._id, regular: n(i.regular), discount: n(i.discount) }; });
   const rows = Object.values(codes).map((r) => {
     const base = r.received + r.adjusted;
-    return { ...r, diff: r.received - r.byHand - r.sent, base, left: base > 0 ? Math.round((r.stock / base) * 100) : 0 };
+    const p = prices[r.code] || { itemId: null, regular: 0, discount: 0 };
+    return { ...r, ...p, price: sellPrice(p), diff: r.received - r.byHand - r.sent, base, left: base > 0 ? Math.round((r.stock / base) * 100) : 0 };
   }).sort((a, b) => b.stock - a.stock || a.code.localeCompare(b.code));
   const byCode = Object.fromEntries(rows.map((r) => [r.code, r]));
   moves.sort((a, b) => b.id - a.id);
@@ -213,6 +220,9 @@ const HEAD = {
   status: /^((order|delivery)[ _-]?)?status$|^স্ট্যাটাস$/i,
 };
 export const CANCELLED = /cancel|trash|fail|void|reject|বাতিল|ক্যানসেল/i;
+// An order leaves stock only once it is completed. Invoiced, shipped and delivered come after completed,
+// so they count too, in case the completed step was never seen.
+export const isFinal = (status) => /complet|invoic|ship|deliver|কমপ্লিট|সম্পন্ন/i.test(status) && !/incomplet|\bnot\b|undeliver/i.test(status);
 export const RETURNED = /return|refund|রিটার্ন|ফেরত/i;
 
 export function splitRows(text) {
@@ -242,7 +252,9 @@ function findCode(text, known) {
 }
 // "M 2 L 1", "M-2, L-1", "(XL) x 2", "M" → { M: 2, L: 1 }
 function findSizes(text, sizes, fallbackQty) {
-  const toks = toLatin(text).toUpperCase().match(/[A-Z0-9]+/g) || [];
+  // "(S:XL)" means size XL, not one S and one XL
+  const plain = toLatin(text).replace(/\bS(?:IZE)?\s*[:=]\s*([A-Z0-9]+)/gi, (all, x) => (sizes.includes(normSize(x)) ? ` ${x} ` : all));
+  const toks = plain.toUpperCase().match(/[A-Z0-9]+/g) || [];
   const out = {};
   for (let i = 0; i < toks.length; i++) {
     const s = normSize(toks[i]);
@@ -293,11 +305,13 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
     else if (!items.length) problem = 'No product code found';
     else if (items.some((x) => !sumSizes(x.sizes))) problem = 'No size found';
     const key = invoice || `?${i}`;
-    if (at[key] === undefined) { at[key] = orders.length; orders.push({ invoice, items: [], raw: [], problem: '', skip: false, cancel: false }); }
+    if (at[key] === undefined) { at[key] = orders.length; orders.push({ invoice, items: [], raw: [], problem: '', skip: false, cancel: false, wait: false }); }
     const o = orders[at[key]];
     o.raw.push(raw);
     if (CANCELLED.test(status)) { o.cancel = true; return; }
     if (RETURNED.test(status)) { o.skip = true; return; }
+    // A list with a status column is judged by it; lines typed by hand are meant to be deducted
+    if (headed ? status && !isFinal(status) : /\b(processing|pending|on hold)\b/i.test(status)) o.wait = true;
     if (problem && !o.problem) o.problem = problem;
     items.forEach((x) => {
       const same = o.items.find((y) => y.code === x.code);
@@ -315,6 +329,7 @@ export function checkOrders(orders, { byCode, invoices }) {
     const live = o.invoice && invoices[o.invoice] && !invoices[o.invoice].cancelled;
     if (o.cancel) return live ? { ...o, items: invoices[o.invoice].items, state: 'cancel', why: 'Cancelled — pieces go back to stock' } : { ...o, state: 'skip', why: 'Cancelled — was never deducted' };
     if (o.skip) return { ...o, state: 'skip', why: 'Returned — enter it in the Return tab' };
+    if (o.wait) return { ...o, state: 'wait', why: 'Not completed yet, stock stays the same' };
     if (live) return { ...o, state: 'dup', why: 'Already deducted' };
     if (o.problem) return { ...o, state: 'bad', why: o.problem };
     const unknown = o.items.find((i) => !byCode[i.code]);

@@ -1,8 +1,9 @@
-// POST /api/order-sync — the shop website calls this when an order is created, changed or cancelled.
-// New order → pieces leave warehouse stock. Cancelled order → the same pieces go back.
+// POST /api/order-sync — the order software calls this whenever the status or the items of an order change.
+// Completed order → pieces leave warehouse stock. Cancelled order → the same pieces go back.
+// Any status before completed (processing, pending, on hold) changes nothing.
 // Sending the same order again is safe: nothing is deducted twice.
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { BRANDS, CANCELLED, RETURNED, normBrand, brandOf, normCode, normInvoice, normSize, cleanSizes, sumSizes } from '../src/erp/stock.js';
+import { BRANDS, CANCELLED, RETURNED, isFinal, normBrand, brandOf, normCode, normInvoice, normSize, cleanSizes, sumSizes } from '../src/erp/stock.js';
 
 const DB = 'https://ndaxzdzkotubloaehpqe.supabase.co/rest/v1/tasks';
 const DB_KEY = 'sb_publishable_SyY1YxpTqsdD0-azaXRQiw_yJMnC4bO'; // same public key the ERP page uses
@@ -69,6 +70,8 @@ async function syncOne(o) {
   }
   // Returned goods are counted by hand when they reach the warehouse
   if (RETURNED.test(status)) return { invoice, ok: true, result: 'ignored: returns are entered in the warehouse' };
+  if (!status.trim()) return fail('status is missing');
+  if (!isFinal(status)) return { invoice, ok: true, result: 'not completed yet: stock not changed' };
   const { items, error } = readItems(o.items);
   if (error) return fail(error);
   if (active && sameItems(active.items, items)) return { invoice, ok: true, result: 'already deducted' };
