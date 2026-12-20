@@ -55,14 +55,14 @@ const EFFECT = {
   send: ['sent', 0, 1], receive: ['received', 1, 1], sale: ['sold', -1, 1], cancel: ['sold', 1, -1], return: ['returned', 1, 1],
   damaged: ['damaged', 0, 1], shop: ['shop', -1, 1], other: ['other', -1, 1], adjust: ['adjusted', 1, 1],
 };
-const blank = () => ({ sent: 0, received: 0, sold: 0, returned: 0, damaged: 0, shop: 0, other: 0, adjusted: 0, stock: 0 });
+const blank = () => ({ sent: 0, sorted: 0, received: 0, sold: 0, returned: 0, damaged: 0, shop: 0, other: 0, adjusted: 0, stock: 0 });
 
 export function buildStock({ sends = [], recv = [], sales = [], cancels = [], returns = [], disp = [], others = [], adjust = [] }) {
   const codes = {};
   const moves = [];
   const get = (code, product) => {
     const k = normCode(code) || '?';
-    if (!codes[k]) codes[k] = { code: k, product: '', ...blank(), sizes: {}, shops: {} };
+    if (!codes[k]) codes[k] = { code: k, product: '', byHand: 0, ...blank(), sizes: {}, shops: {} };
     if (product && !codes[k].product) codes[k].product = product;
     return codes[k];
   };
@@ -74,25 +74,36 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
       const c = row.sizes[s] = row.sizes[s] || blank();
       c[col] += colDir * v; c.stock += dir * v;
       row[col] += colDir * v; row.stock += dir * v;
+      // Old stock has no sizes written. When a size runs out, the rest is taken from those pieces,
+      // because a piece that leaves as an M was an M all along.
+      const loose = row.sizes[NO_SIZE];
+      if (dir < 0 && s !== NO_SIZE && loose && loose.stock > 0 && c.stock < 0) {
+        const take = Math.min(v, -c.stock, loose.stock);
+        c.stock += take; c.sorted += take; loose.stock -= take; loose.sorted -= take;
+      }
       if (type === 'shop') row.shops[rec.shop || '—'] = (row.shops[rec.shop || '—'] || 0) + v;
     });
     moves.push({ type, dir, id: rec._id, date: rec.date, code: row.code, product: item.product || row.product, sizes, qty: sumSizes(sizes), by: rec.by, ...extra });
   };
-  const each = (list, type, qtyKey, extra) => list.forEach((r) => put(type, r, { code: r.code, product: r.product, sizes: sizesOf(r, qtyKey) }, extra(r)));
-  each(sends, 'send', 'qty', (r) => ({ note: r.note }));
-  each(recv, 'receive', 'qtyReceived', (r) => ({ note: r.note }));
-  each(adjust, 'adjust', 'qty', (r) => ({ note: r.note }));
-  each(disp, 'shop', 'qty', (r) => ({ place: r.shop, note: [r.takenBy, r.remarks].filter(Boolean).join(' • ') }));
-  each(others, 'other', 'qty', (r) => ({ place: r.kind, note: [r.person, r.remarks].filter(Boolean).join(' • ') }));
+  const simple = {
+    send: (r) => [r, 'qty', { note: r.note }], receive: (r) => [r, 'qtyReceived', { note: r.note, byHand: !!r.manual }], adjust: (r) => [r, 'qty', { note: r.note }],
+    shop: (r) => [r, 'qty', { place: r.shop, note: [r.takenBy, r.remarks].filter(Boolean).join(' • ') }],
+    other: (r) => [r, 'qty', { place: r.kind, note: [r.person, r.remarks].filter(Boolean).join(' • ') }],
+  };
 
-  // Orders, returns and cancels are read in the order they were entered, because each depends on the one before.
+  // Everything is read in the order it was entered, because returns, cancels and size-less stock depend on what came before.
   // One invoice is only ever deducted once, even if it reaches the database twice; after a cancel it may be deducted again.
   const invoices = {};
   const left = (line) => Object.fromEntries(Object.entries(line.sizes).map(([s, v]) => [s, v - n(line.back[s])]).filter(([, v]) => v > 0));
   const giveBack = (line, sizes) => Object.entries(sizes).forEach(([s, v]) => { line.back[s] = n(line.back[s]) + v; });
-  [...sales.map((r) => ['sale', r]), ...cancels.map((r) => ['cancel', r]), ...returns.map((r) => ['return', r])]
+  [...sends.map((r) => ['send', r]), ...recv.map((r) => ['receive', r]), ...adjust.map((r) => ['adjust', r]), ...disp.map((r) => ['shop', r]), ...others.map((r) => ['other', r]),
+    ...sales.map((r) => ['sale', r]), ...cancels.map((r) => ['cancel', r]), ...returns.map((r) => ['return', r])]
     .sort((a, b) => a[1]._id - b[1]._id).forEach(([kind, r]) => {
-      if (kind === 'sale') {
+      if (simple[kind]) {
+        const [rec, qtyKey, extra] = simple[kind](r);
+        put(kind, rec, { code: r.code, product: r.product, sizes: sizesOf(r, qtyKey) }, extra);
+        if (extra.byHand) get(r.code).byHand += n(r.qtyReceived);
+      } else if (kind === 'sale') {
         (r.orders || []).forEach((o) => {
           const inv = normInvoice(o.invoice);
           if (inv && invoices[inv] && !invoices[inv].cancelled) return;
@@ -133,7 +144,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
 
   const rows = Object.values(codes).map((r) => {
     const base = r.received + r.adjusted;
-    return { ...r, diff: r.received - r.sent, base, left: base > 0 ? Math.round((r.stock / base) * 100) : 0 };
+    return { ...r, diff: r.received - r.byHand - r.sent, base, left: base > 0 ? Math.round((r.stock / base) * 100) : 0 };
   }).sort((a, b) => b.stock - a.stock || a.code.localeCompare(b.code));
   const byCode = Object.fromEntries(rows.map((r) => [r.code, r]));
   moves.sort((a, b) => b.id - a.id);
@@ -160,18 +171,23 @@ export function groupMoves(moves, types) {
     .filter((p) => p.codes.length).sort((a, b) => b.qty - a.qty);
 }
 
-export const availOf = (byCode, code, size) => n(byCode[normCode(code)]?.sizes?.[size]?.stock);
+// Pieces that can leave as this size: the ones marked with it, plus old pieces without a size
+const looseOf = (byCode, code) => Math.max(0, n(byCode[normCode(code)]?.sizes?.[NO_SIZE]?.stock));
+const ownOf = (byCode, code, size) => Math.max(0, n(byCode[normCode(code)]?.sizes?.[size]?.stock));
+export const availOf = (byCode, code, size) => ownOf(byCode, code, size) + (size === NO_SIZE ? 0 : looseOf(byCode, code));
 
-// Adds up lines of the same code, then lists every size that is asked for more than it has
+// Adds up lines of the same code, then lists every size that is asked for more than the code can give
 export function shortages(byCode, items) {
   const need = {};
   items.forEach((it) => Object.entries(cleanSizes(it.sizes)).forEach(([s, v]) => {
-    const k = `${normCode(it.code)}|${s}`; need[k] = (need[k] || 0) + v;
+    const c = need[normCode(it.code)] = need[normCode(it.code)] || {}; c[s] = (c[s] || 0) + v;
   }));
-  return Object.entries(need).map(([k, want]) => {
-    const i = k.lastIndexOf('|'); const code = k.slice(0, i); const size = k.slice(i + 1);
-    return { code, size, want, have: availOf(byCode, code, size) };
-  }).filter((x) => x.want > x.have);
+  return Object.entries(need).flatMap(([code, sizes]) => {
+    const over = Object.entries(sizes).filter(([s, v]) => s !== NO_SIZE && v > ownOf(byCode, code, s));
+    const borrowed = over.reduce((a, [s, v]) => a + v - ownOf(byCode, code, s), 0) + n(sizes[NO_SIZE]);
+    if (borrowed <= looseOf(byCode, code)) return [];
+    return (over.length ? over : [[NO_SIZE, sizes[NO_SIZE]]]).map(([size, want]) => ({ code, size, want, have: availOf(byCode, code, size) }));
+  });
 }
 
 // =========================================================================
@@ -283,7 +299,7 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
 
 // Decides, in order, which imported orders can be deducted (or put back) right now
 export function checkOrders(orders, { byCode, invoices }) {
-  const used = {};
+  const taken = [];
   return orders.map((o) => {
     const live = o.invoice && invoices[o.invoice] && !invoices[o.invoice].cancelled;
     if (o.cancel) return live ? { ...o, items: invoices[o.invoice].items, state: 'cancel', why: 'Cancelled — pieces go back to stock' } : { ...o, state: 'skip', why: 'Cancelled — was never deducted' };
@@ -292,13 +308,10 @@ export function checkOrders(orders, { byCode, invoices }) {
     if (o.problem) return { ...o, state: 'bad', why: o.problem };
     const unknown = o.items.find((i) => !byCode[i.code]);
     if (unknown) return { ...o, state: 'bad', why: `Code ${unknown.code} is not in stock` };
-    for (const i of o.items) {
-      for (const [s, v] of Object.entries(i.sizes)) {
-        const have = availOf(byCode, i.code, s) - (used[`${i.code}|${s}`] || 0);
-        if (v > have) return { ...o, state: 'short', why: `${i.code} ${s}: need ${v}, have ${Math.max(0, have)}` };
-      }
-    }
-    o.items.forEach((i) => Object.entries(i.sizes).forEach(([s, v]) => { used[`${i.code}|${s}`] = (used[`${i.code}|${s}`] || 0) + v; }));
+    const codes = o.items.map((i) => i.code);
+    const [x] = shortages(byCode, [...taken.filter((i) => codes.includes(i.code)), ...o.items]);
+    if (x) return { ...o, state: 'short', why: `${x.code} ${x.size}: need ${x.want} with the orders above, have ${x.have}` };
+    taken.push(...o.items);
     return { ...o, state: 'ok', why: 'Ready' };
   });
 }
