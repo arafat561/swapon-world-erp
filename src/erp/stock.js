@@ -68,7 +68,7 @@ const EFFECT = {
   send: ['sent', 0, 1], receive: ['received', 1, 1], sale: ['sold', -1, 1], cancel: ['sold', 1, -1], return: ['returned', 1, 1],
   damaged: ['damaged', 0, 1], shop: ['shop', -1, 1], other: ['other', -1, 1], office: ['office', -1, 1], officeBack: ['office', 1, -1], adjust: ['adjusted', 1, 1],
 };
-const blank = () => ({ sent: 0, sorted: 0, received: 0, sold: 0, returned: 0, damaged: 0, shop: 0, other: 0, office: 0, adjusted: 0, stock: 0 });
+const blank = () => ({ sent: 0, sorted: 0, received: 0, sold: 0, returned: 0, damaged: 0, shop: 0, other: 0, office: 0, over: 0, adjusted: 0, stock: 0 });
 
 // What a piece really sells for: the discount price when there is one
 export const sellPrice = (p) => (n(p.discount) > 0 ? n(p.discount) : n(p.regular));
@@ -122,6 +122,14 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
           o.stock += take; o.sorted += take; c.stock -= take; c.sorted -= take;
         });
       }
+      // Only an order may ask for more than there is. Anything else stops at zero: if the goods it was
+      // taken from are deleted later, it must not swallow the next delivery or look like an open order.
+      const floor = Math.min(before, 0);
+      if (type !== 'sale' && dir * v < 0 && c.stock < floor) {
+        const lost = floor - c.stock;
+        c.stock = floor; row.stock += lost; c.over += lost;
+        if (type === 'adjust') { c[col] += lost; row[col] += lost; }
+      }
       if (type === 'sale') { const gap = Math.max(0, -c.stock) - Math.max(0, -before); if (gap > 0) short[s] = gap; }
       if (type === 'receive') fillRequisitions(row.code, s, v);
       if (type === 'shop') row.shops[rec.shop || '—'] = (row.shops[rec.shop || '—'] || 0) + v;
@@ -152,7 +160,11 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
         lines.forEach((l) => get(l.code, l.product));
       } else if (simple[kind]) {
         const [rec, qtyKey, extra] = simple[kind](r);
-        put(kind, rec, { code: r.code, product: r.product, sizes: sizesOf(r, qtyKey) }, extra);
+        // A count says what is on the shelf, so it is compared with the stock at that moment
+        const sizes = kind === 'adjust' && r.set
+          ? cleanSizes(Object.fromEntries(Object.entries(r.set).map(([s, v]) => [s, n(v) - Math.max(0, n(get(r.code, r.product).sizes[s]?.stock))])))
+          : sizesOf(r, qtyKey);
+        put(kind, rec, { code: r.code, product: r.product, sizes }, extra);
         if (extra.byHand) get(r.code).byHand += n(r.qtyReceived);
         if (kind === 'office') atOffice[r._id] = { id: r._id, date: r.date, purpose: r.purpose, person: r.person, remarks: r.remarks, code: normCode(r.code), product: r.product || get(r.code).product, sizes: sizesOf(r), back: {} };
       } else if (kind === 'officeBack') {

@@ -806,7 +806,7 @@ function EditModal({ m, w, onClose }) {
       const orders = rec.orders.map((o, i) => (i !== m.orderNo ? o : { ...o, invoice: normInvoice(invoice), items: o.items.map((it, k) => (k !== m.itemNo ? it : { ...it, code: normCode(code), product, sizes: clean })) }));
       return { orders, qty: orders.reduce((a, o) => a + o.items.reduce((b, it) => b + sumSizes(it.sizes), 0), 0), date, ...(oneOrder ? { source } : {}) };
     })()
-    : { date, code: locked ? rec.code : normCode(code), product, sizes: clean, ...(col === 'wh_receive' ? { qtyReceived: qty } : { qty }), ...(take ? { [take.place]: place, [take.who]: person, remarks: note } : { note }), ...(ret ? { condition: cond } : {}) };
+    : { date, code: locked ? rec.code : normCode(code), product, sizes: clean, ...(col === 'wh_receive' ? { qtyReceived: qty } : { qty }), ...(m.type === 'adjust' ? { set: null } : {}), ...(take ? { [take.place]: place, [take.who]: person, remarks: note } : { note }), ...(ret ? { condition: cond } : {}) };
 
   // Try the change on a copy of the books first: it may not leave any size below zero that was fine before
   const problem = (() => {
@@ -830,7 +830,7 @@ function EditModal({ m, w, onClose }) {
     if (sale) return ''; // an order may ask for more than there is
     const key = DATA_KEY[col];
     const after = buildBrands({ ...w.data, [key]: w.data[key].map(r => (r._id === m.id ? { ...r, ...patch } : r)) })[w.brand];
-    const minus = after.rows.flatMap(r => Object.entries(r.sizes).filter(([s, v]) => v.due > num(w.byCode[r.code]?.sizes[s]?.due)).map(([s, v]) => `${r.code} ${sizeLabel(s)} (${v.due - num(w.byCode[r.code]?.sizes[s]?.due)} short)`));
+    const minus = after.rows.flatMap(r => Object.entries(r.sizes).filter(([s, v]) => v.over > num(w.byCode[r.code]?.sizes[s]?.over)).map(([s, v]) => `${r.code} ${sizeLabel(s)} (${v.over - num(w.byCode[r.code]?.sizes[s]?.over)} short)`));
     return minus.length ? `There are not enough pieces in stock: ${minus.slice(0, 3).join(', ')}.` : '';
   })();
   const save = (e) => {
@@ -1112,7 +1112,7 @@ function CountModal({ w, initialCode = '', onClose }) {
         if (moved && !window.confirm(`Code ${normCode(code)}: stock ${fmtNum(row?.stock || 0)} → ${pcs((row?.stock || 0) + net)}. Save?`)) return;
         run(async () => {
           if (repriced && !await savePrice(code, price, row ? product : '')) return;
-          const ok = !moved || await addRecord('wh_adjust', { date: workDate, brand: w.brand, code: normCode(code), product, sizes: delta, qty: net, note: note || (row ? 'Set by hand' : 'Opening stock'), by: currentUser.name });
+          const ok = !moved || await addRecord('wh_adjust', { date: workDate, brand: w.brand, code: normCode(code), product, sizes: delta, qty: net, set: Object.fromEntries(sizes.map(x => [x, num(val[x])])), note: note || (row ? 'Set by hand' : 'Opening stock'), by: currentUser.name });
           if (ok) { notify(`Code ${normCode(code)} saved ✓`, 'ok'); if (initialCode) onClose(); else { setCode(''); setVal({}); setPrice(priceOf()); setNote(''); setByHand(false); } }
         });
       }}>
@@ -1187,7 +1187,7 @@ function CodeModal({ code, w, onClose, onCount, onEntry }) {
 // =========================================================================
 const METRICS = {
   stock: { label: 'In warehouse', icon: Boxes, color: '#0F766E', types: [], about: 'What is on the shelf now' },
-  received: { label: 'Received', icon: PackageCheck, color: '#15803D', types: ['receive'], about: 'What came from the factory' },
+  received: { label: 'Received', icon: PackageCheck, color: '#15803D', types: ['receive'], about: 'Everything that ever came in, from the factory or by hand. It does not go down when pieces leave.' },
   sold: { label: 'Online sale', icon: ShoppingCart, color: '#1D4ED8', types: ['sale', 'cancel'], about: 'What online orders took, cancelled orders already taken off' },
   shop: { label: 'To shops', icon: Store, color: '#B45309', types: ['shop'], about: 'What each shop was given' },
   office: { label: 'Head office', icon: Building2, color: '#BE185D', types: ['office', 'officeBack'], about: 'What is at the head office and not back yet' },
@@ -1373,7 +1373,7 @@ function StockBoard({ w, all, go }) {
         <div className="w-chips">{[['all', 'All time'], ['month', 'This month'], ['day', workDate]].map(([k, l]) => <button key={k} type="button" className={`x-chip ${period === k ? 'on' : ''}`} onClick={() => setPeriod(k)}>{l}</button>)}</div></div>
       <div className="w-cards">{Object.entries(METRICS).map(([k, x], i) => (
         <button key={k} type="button" aria-pressed={metric === k} className={`w-card ${metric === k ? 'on' : ''}`} style={{ '--k': x.color, animationDelay: `${i * 55}ms` }} onClick={() => pick(k)}>
-          <span className="w-card-ic"><x.icon size={18} /></span><span className="w-card-l">{x.label}</span><b><Count value={sum(k)} /></b><small>{k === 'stock' ? 'pcs now' : 'pcs'}</small>
+          <span className="w-card-ic"><x.icon size={18} /></span><span className="w-card-l">{x.label}</span><b><Count value={sum(k)} /></b><small>{k === 'stock' ? 'pcs now' : k === 'received' ? 'pcs came in, in total' : 'pcs'}</small>
         </button>
       ))}</div>
 
