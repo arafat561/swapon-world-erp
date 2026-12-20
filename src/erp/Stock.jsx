@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Warehouse, PackageCheck, Store, Scale, Send, Check, ClipboardCheck, Boxes, AlertTriangle, Truck, ShoppingCart, Undo2,
-  Plus, Trash2, Search, Download, Settings, Upload, ClipboardList, Factory, X, Gift, ChevronDown, ArrowRight, Ban
+  Warehouse, PackageCheck, Store, Send, Check, ClipboardCheck, Boxes, AlertTriangle, Truck, ShoppingCart, Undo2,
+  Plus, Trash2, Search, Download, Settings, Upload, ClipboardList, Factory, X, Gift, ChevronDown, ArrowRight, Ban, Pencil, Building2, Hand
 } from 'lucide-react';
-import { useERP, Card, SectionHead, PageHead, MiniTabs, Modal, AssignedInbox, NoticeBoard, num, fmtNum, downloadCsv } from './core.jsx';
+import { useERP, Card, SectionHead, PageHead, MiniTabs, Modal, AssignedInbox, NoticeBoard, num, fmtNum, shiftDate, downloadCsv } from './core.jsx';
 import { FAC_PRODUCTS, WH_SHOPS } from './Factory2.jsx';
 import {
   BRANDS, brandOf, NO_SIZE, DEFAULT_SIZES, GOOD, DAMAGED, toLatin, normCode, normInvoice, normSize, sumSizes, cleanSizes, sizeText, sortSizes,
@@ -11,18 +11,19 @@ import {
 } from './stock.js';
 
 const SOURCES = ['Website', 'Facebook', 'WhatsApp', 'Phone Call', 'Daraz', 'Other'];
+const OFFICE_KINDS = ['Model shoot', 'Photo shoot', 'Video / Reels', 'Display', 'Meeting', 'Other'];
 const OTHER_KINDS = ['Boss guest', 'Gift', 'Staff', 'Sample / Photo shoot', 'Damaged / Lost', 'Other'];
 const sizeLabel = (s) => (s === NO_SIZE ? 'No size' : s);
 const TYPES = {
   send: ['Factory sent', 'gray'], receive: ['Received', 'green'], sale: ['Sale', 'blue'], cancel: ['Order cancelled', 'green'], return: ['Return', 'purple'],
-  damaged: ['Damaged return', 'red'], shop: ['To shop', 'amber'], other: ['Others', 'gray'], adjust: ['Stock count', 'gray'],
+  damaged: ['Damaged return', 'red'], shop: ['To shop', 'amber'], office: ['Head office', 'purple'], officeBack: ['Back from office', 'green'], other: ['Others', 'gray'], adjust: ['Set by hand', 'gray'],
 };
 // Saved values stay as they are in the database (the factory pages use them in Bangla); only this page shows them in English
 const ENGLISH = {
   'পাঞ্জাবি': 'Panjabi', 'ট্রাউজার': 'Trouser', 'পলো': 'Polo', 'শার্ট': 'Shirt', 'ট্র্যাকস্যুট': 'Tracksuit', 'জগার্স': 'Joggers', 'জ্যাকেট': 'Jacket',
   'টি-শার্ট': 'T-Shirt', 'সোয়েটশার্ট': 'Sweatshirt', 'হুডি': 'Hoodie', 'কামিজ': 'Kameez', 'ধুতি': 'Dhuti',
   'মিরপুর শপ': 'Mirpur Shop', 'হেড অফিস': 'Head Office', 'দিনাজপুর শপ': 'Dinajpur Shop', 'সিলেট শপ': 'Sylhet Shop',
-  'গুনে মিলানো': 'Stock count', 'ওপেনিং স্টক': 'Opening stock', 'অন্যান্য': 'Other',
+  'গুনে মিলানো': 'Set by hand', 'ওপেনিং স্টক': 'Opening stock', 'অন্যান্য': 'Other',
 };
 // Compare in one Unicode form: the same Bangla letter can be typed two ways (য়)
 const ENGLISH_NFC = Object.fromEntries(Object.entries(ENGLISH).map(([k, v]) => [k.normalize('NFC'), v]));
@@ -43,8 +44,11 @@ export function useWarehouse() {
   const returns = getRecords('wh_return');
   const disp = getRecords('wh_dispatch');
   const others = getRecords('wh_other');
+  const office = getRecords('wh_office');
+  const officeBack = getRecords('wh_office_back');
   const adjust = getRecords('wh_adjust');
-  const brands = useMemo(() => buildBrands({ sends, recv, sales, cancels, returns, disp, others, adjust }), [sends, recv, sales, cancels, returns, disp, others, adjust]);
+  const data = useMemo(() => ({ sends, recv, sales, cancels, returns, disp, others, office, officeBack, adjust }), [sends, recv, sales, cancels, returns, disp, others, office, officeBack, adjust]);
+  const brands = useMemo(() => buildBrands(data), [data]);
   const sizeCfg = getConfig('wh_sizes', DEFAULT_SIZES);
   const baseSizes = useMemo(() => [...new Set(sizeCfg.map(normSize))].filter(s => s !== NO_SIZE), [sizeCfg]);
   const low = num(getConfig('wh_low', 10));
@@ -56,7 +60,7 @@ export function useWarehouse() {
     return d === 0 ? ['Received in full ✓', 'green'] : d < 0 ? [`${fmtNum(-d)} short`, 'red'] : [`${fmtNum(d)} extra`, 'purple'];
   };
   const pending = sends.filter(s => !gotSend.has(s._id));
-  const of = (brand) => ({ ...brands[brand], brand, baseSizes, low, pending: pending.filter(s => brandOf(s) === brand) });
+  const of = (brand) => ({ ...brands[brand], data, brand, baseSizes, low, pending: pending.filter(s => brandOf(s) === brand) });
   return { of, sends, recvOf, statusOf };
 }
 
@@ -98,8 +102,8 @@ function useBusy() {
 // SMALL INPUT PIECES
 // =========================================================================
 // One box per size. `avail` shows how many pieces are left; asking for more turns the box red.
-function SizeGrid({ sizes, value, onChange, avail, availLabel = 'have', sent, allowZero }) {
-  const set = (s, raw) => onChange({ ...value, [s]: toLatin(raw).replace(/\D/g, '').slice(0, 6) }, s);
+function SizeGrid({ sizes, value, onChange, avail, availLabel = 'have', sent, allowZero, signed }) {
+  const set = (s, raw) => { const t = toLatin(raw); onChange({ ...value, [s]: (signed && t.trim().startsWith('-') ? '-' : '') + t.replace(/\D/g, '').slice(0, 6) }, s); };
   return (
     <div className="w-sizes">
       {sizes.map(s => {
@@ -438,12 +442,13 @@ function SaleTab({ w }) {
   const [mode, setMode] = useState('one');
   return (
     <>
+      <TabTotals w={w} types={['sale', 'cancel']} />
       <Card>
         <SectionHead icon={ShoppingCart} title="Online Orders" sub="An order takes its pieces out of stock. A cancelled order puts them back. One invoice is never deducted twice."
           right={<div className="w-chips">{[['one', 'One invoice'], ['many', 'Many orders'], ['cancel', 'Cancel an order']].map(([k, l]) => <button key={k} type="button" className={`x-chip ${mode === k ? 'on' : ''}`} onClick={() => setMode(k)}>{l}</button>)}</div>} />
         {mode === 'one' ? <SaleOne w={w} /> : mode === 'many' ? <SaleMany w={w} /> : <CancelOrder w={w} />}
       </Card>
-      <MoveTable title={`Orders on ${workDate}`} moves={w.moves.filter(m => (m.type === 'sale' || m.type === 'cancel') && m.date === workDate)} empty="No orders on this day yet" />
+      <MoveTable w={w} title={`Orders on ${workDate}`} moves={w.moves.filter(m => (m.type === 'sale' || m.type === 'cancel') && m.date === workDate)} empty="No orders on this day yet" />
     </>
   );
 }
@@ -519,22 +524,28 @@ function ReturnTab({ w }) {
   const { workDate } = useERP();
   return (
     <>
+      <TabTotals w={w} types={['return']} />
       <Card>
         <SectionHead icon={Undo2} title="Returns" sub="Type the invoice to see what was sold, or just type the code. Good pieces go straight back to stock." />
         <ReturnForm w={w} />
       </Card>
-      <MoveTable title={`Returns on ${workDate}`} moves={w.moves.filter(m => (m.type === 'return' || m.type === 'damaged') && m.date === workDate)} empty="No returns on this day" />
+      <MoveTable w={w} title={`Returns on ${workDate}`} moves={w.moves.filter(m => (m.type === 'return' || m.type === 'damaged') && m.date === workDate)} empty="No returns on this day" />
     </>
   );
 }
 
 // =========================================================================
-// PIECES THAT LEAVE WITHOUT AN ORDER — to a shop, or to a guest / gift / staff
+// PIECES THAT LEAVE WITHOUT AN ORDER — to a shop, the head office, or a guest / gift / staff
 // =========================================================================
+const TAKE = {
+  shop: { col: 'wh_dispatch', icon: Store, title: 'Send to Shops', sub: 'Which shop gets which code, size and pieces', placeLabel: 'Shop', place: 'shop', who: 'takenBy', key: 'wh_shops', defaults: WH_SHOPS, ask: 'New shop name:', types: ['shop'] },
+  office: { col: 'wh_office', icon: Building2, title: 'Send to Head Office', sub: 'For model shoots and other work. When the pieces come back, click "Came back" and they return to stock.', placeLabel: 'Purpose', place: 'purpose', who: 'person', needWho: true, key: 'wh_office_kinds', defaults: OFFICE_KINDS, ask: 'New purpose:', types: ['office', 'officeBack'] },
+  other: { col: 'wh_other', icon: Gift, title: 'Others', sub: 'Boss guests, gifts, staff and anything else that leaves without an order', placeLabel: 'Reason', place: 'kind', who: 'person', needWho: true, key: 'wh_other_kinds', defaults: OTHER_KINDS, ask: 'New reason:', types: ['other'] },
+};
 function TakeOutForm({ w, kind, start, onDone }) {
   const { addRecord, notify, currentUser, workDate, getConfig } = useERP();
-  const shop = kind === 'shop';
-  const [place, setPlace] = useState(() => (shop ? getConfig('wh_shops', WH_SHOPS) : getConfig('wh_other_kinds', OTHER_KINDS))[0] || '');
+  const t = TAKE[kind];
+  const [place, setPlace] = useState(() => getConfig(t.key, t.defaults)[0] || '');
   const [person, setPerson] = useState('');
   const [remarks, setRemarks] = useState('');
   const [lines, setLines] = useState([emptyLine(start)]);
@@ -544,13 +555,11 @@ function TakeOutForm({ w, kind, start, onDone }) {
   const save = (e) => {
     e.preventDefault();
     if (!linesReady(lines)) { notify('Enter the code and the pieces of each size'); return; }
-    if (!window.confirm(`${shop ? 'Send' : 'Give'} ${pcs(total)} — ${en(place)}${person ? ` (${person})` : ''}?`)) return;
     run(async () => {
       const left = [...lines];
       for (const l of lines) {
         const it = lineItem(l, w);
-        const base = { date: workDate, brand: w.brand, ...it, qty: sumSizes(it.sizes), remarks, by: currentUser.name };
-        const ok = shop ? await addRecord('wh_dispatch', { ...base, shop: place, takenBy: person }) : await addRecord('wh_other', { ...base, kind: place, person });
+        const ok = await addRecord(t.col, { date: workDate, brand: w.brand, ...it, qty: sumSizes(it.sizes), remarks, by: currentUser.name, [t.place]: place, [t.who]: person });
         if (!ok) { setLines(left); return; }
         left.shift();
       }
@@ -560,34 +569,80 @@ function TakeOutForm({ w, kind, start, onDone }) {
     });
   };
   return (
-        <form onSubmit={save}>
-          <div className="w-two">
-            <label className="field"><span>{shop ? 'Shop *' : 'Reason *'}</span>{shop
-              ? <GrowSelect required value={place} onChange={setPlace} configKey="wh_shops" defaults={WH_SHOPS} ask="New shop name:" />
-              : <GrowSelect required value={place} onChange={setPlace} configKey="wh_other_kinds" defaults={OTHER_KINDS} ask="New reason:" />}</label>
-            <label className="field"><span>{shop ? 'Taken by' : 'Who took it *'}</span><input className="input" required={!shop} value={person} onChange={e => setPerson(e.target.value)} /></label>
-            <label className="field"><span>Remarks</span><input className="input" value={remarks} onChange={e => setRemarks(e.target.value)} /></label>
-          </div>
-          <CodeLines lines={lines} setLines={setLines} w={w} mode="out" />
-          <Short list={short} />
-          <div className="w-foot end"><button type="submit" className="btn btn-primary" disabled={busy || unknown || short.length > 0 || !total}>{shop ? <Store size={15} /> : <Gift size={15} />} Take out {pcs(total)}</button></div>
-        </form>
+    <form onSubmit={save}>
+      <div className="w-two">
+        <label className="field"><span>{t.placeLabel} *</span><GrowSelect required value={place} onChange={setPlace} configKey={t.key} defaults={t.defaults} ask={t.ask} /></label>
+        <label className="field"><span>Who took it{t.needWho ? ' *' : ''}</span><input className="input" required={!!t.needWho} value={person} onChange={e => setPerson(e.target.value)} /></label>
+        <label className="field"><span>Remarks</span><input className="input" value={remarks} onChange={e => setRemarks(e.target.value)} /></label>
+      </div>
+      <CodeLines lines={lines} setLines={setLines} w={w} mode="out" />
+      <Short list={short} />
+      <div className="w-foot end"><button type="submit" className="btn btn-primary" disabled={busy || unknown || short.length > 0 || !total}><t.icon size={15} /> Take out {pcs(total)}</button></div>
+    </form>
   );
 }
 
 function TakeOutTab({ w, kind }) {
   const { workDate } = useERP();
-  const shop = kind === 'shop';
+  const t = TAKE[kind];
   const month = workDate.slice(0, 7);
   return (
     <>
+      <TabTotals w={w} types={t.types} extra={kind === 'office' ? ['At head office now', w.atOffice.reduce((a, x) => a + sumSizes(x.left), 0)] : undefined} />
+      {kind === 'office' && <OfficeNow w={w} />}
       <Card>
-        <SectionHead icon={shop ? Store : Gift} title={shop ? 'Send to Shops' : 'Others'} sub={shop ? 'Which shop gets which code, size and pieces' : 'Boss guests, gifts, staff and anything else that leaves without an order'} />
+        <SectionHead icon={t.icon} title={t.title} sub={t.sub} />
         <TakeOutForm w={w} kind={kind} />
       </Card>
-      <MoveTable title={shop ? `Sent to shops in ${month}` : `Others in ${month}`} moves={w.moves.filter(m => m.type === kind && String(m.date || '').slice(0, 7) === month)} empty="Nothing this month yet" />
+      <MoveTable w={w} title={`${TYPES[kind][0]} in ${month}`} moves={w.moves.filter(m => t.types.includes(m.type) && String(m.date || '').slice(0, 7) === month)} empty="Nothing this month yet" />
     </>
   );
+}
+
+// What is at the head office right now, who took it and why
+function OfficeNow({ w }) {
+  return (
+    <Card>
+      <SectionHead icon={Building2} title="At the head office now" sub={w.atOffice.length ? 'Click "Came back" when the pieces return' : 'Nothing is at the head office'} />
+      <div className="w-office">{w.atOffice.map(x => <OfficeItem key={`${x.id}-${sumSizes(x.left)}`} x={x} w={w} />)}</div>
+    </Card>
+  );
+}
+function OfficeItem({ x, w }) {
+  const { addRecord, notify, currentUser, workDate } = useERP();
+  const [open, setOpen] = useState(false);
+  const [val, setVal] = useState(() => Object.fromEntries(Object.entries(x.left).map(([k, v]) => [k, String(v)])));
+  const [busy, run] = useBusy();
+  const days = Math.max(0, Math.round((new Date(workDate) - new Date(x.date)) / 864e5));
+  const total = sumSizes(val);
+  const over = Object.keys(x.left).some(k => num(val[k]) > x.left[k]);
+  const save = () => run(async () => {
+    const ok = await addRecord('wh_office_back', { date: workDate, brand: w.brand, refId: x.id, code: x.code, product: x.product, sizes: cleanSizes(val), qty: total, by: currentUser.name });
+    if (ok) notify(`${x.code}: ${pcs(total)} back in the warehouse ✓`, 'ok');
+  });
+  return (
+    <div className="w-office-item">
+      <div className="w-office-top">
+        <div><b className="w-code-big">{x.code}</b><span className="badge blue">{pName(x.product)}</span></div>
+        <b className="w-office-qty">{pcs(sumSizes(x.left))}</b>
+      </div>
+      <div className="w-office-why"><b>{en(x.purpose)}</b><span>{[x.person, x.remarks].filter(Boolean).join(' • ')}</span></div>
+      <div className="w-office-foot"><SizeBadges sizes={x.left} /><span className="w-muted">{x.date}{days ? ` • ${days} ${days === 1 ? 'day' : 'days'}` : ' • today'}</span>
+        {!open && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(true)}><Undo2 size={14} /> Came back</button>}</div>
+      {open && <div className="w-office-back">
+        <SizeGrid sizes={sortSizes(Object.keys(x.left), w.baseSizes)} value={val} onChange={setVal} avail={k => x.left[k]} availLabel="out" />
+        <div className="w-foot end"><button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>Close</button><button type="button" className="btn btn-primary" disabled={busy || over || !total} onClick={save}><Check size={15} /> {pcs(total)} back to stock</button></div>
+      </div>}
+    </div>
+  );
+}
+
+// Day, month and all-time totals, shown on top of every tab
+function TabTotals({ w, types, extra }) {
+  const { workDate } = useERP();
+  const sum = (ok) => w.moves.reduce((a, m) => a + (types.includes(m.type) && ok(String(m.date || '')) ? (m.type === 'cancel' || m.type === 'officeBack' ? -m.qty : m.qty) : 0), 0);
+  const tiles = [[workDate, sum(d => d === workDate)], [`Month ${workDate.slice(0, 7)}`, sum(d => d.slice(0, 7) === workDate.slice(0, 7))], ['All time', sum(() => true)], ...(extra ? [extra] : []), ['In warehouse now', w.rows.reduce((a, r) => a + r.stock, 0)]];
+  return <div className="w-totals">{tiles.map(([l, v], i) => <div key={l} className={i === tiles.length - 1 ? 'last' : ''}><span>{l}</span><b><Count value={v} /></b><small>pcs</small></div>)}</div>;
 }
 
 // =========================================================================
@@ -597,8 +652,10 @@ const signed = (m) => (m.dir ? m.dir * m.qty : m.qty);
 const moveColor = (m) => (m.dir * m.qty > 0 ? 'var(--green)' : m.dir * m.qty < 0 ? 'var(--red)' : 'var(--muted)');
 const Signed = ({ m }) => <b style={{ color: moveColor(m) }}>{m.dir * m.qty > 0 ? '+' : ''}{fmtNum(signed(m))}</b>;
 
-function MoveTable({ title, moves, empty, icon = ClipboardCheck, right, height = 420 }) {
+function MoveTable({ w, title, moves, empty, icon = ClipboardCheck, right, height = 420 }) {
   const { currentUser, deleteRecord, getRecords, updateRecord } = useERP();
+  const [edit, setEdit] = useState(null);
+  const sum = moves.reduce((a, m) => a + signed(m), 0);
   // A pasted batch holds many invoices in one entry: remove only the chosen invoice
   const remove = async (m) => {
     if (m.type === 'sale' || m.type === 'cancel') {
@@ -617,19 +674,119 @@ function MoveTable({ title, moves, empty, icon = ClipboardCheck, right, height =
       <SectionHead icon={icon} title={title} sub={`${fmtNum(moves.length)} ${moves.length === 1 ? 'entry' : 'entries'}${new Set(moves.map(m => m.type)).size === 1 ? ` • ${pcs(moves.reduce((a, m) => a + m.qty, 0))}` : ''}${moves.length > 300 ? ' • showing the latest 300' : ''}`} right={right} />
       <div className="table-wrap" style={{ maxHeight: height, overflowY: 'auto' }}>
         <table className="erp-table">
-          <thead><tr><th>Date</th><th>Type</th><th>Code</th><th>Sizes</th><th className="num">Pieces</th><th>Invoice / place</th><th>Note</th><th>By</th>{currentUser.isBoss && <th />}</tr></thead>
-          <tbody>{moves.length === 0 ? <tr><td colSpan={9} className="empty">{empty || 'No entries'}</td></tr> : moves.slice(0, 300).map((m, i) => (
+          <thead><tr><th>Date</th><th>Type</th><th>Code</th><th>Sizes</th><th className="num">Pieces</th><th>Invoice / place</th><th>Note</th><th className="num">In stock</th><th className="num">Returned</th><th /></tr></thead>
+          <tbody>{moves.length === 0 ? <tr><td colSpan={10} className="empty">{empty || 'No entries'}</td></tr> : moves.slice(0, 300).map((m, i) => (
             <tr key={`${m.id}-${i}`}>
-              <td style={{ whiteSpace: 'nowrap' }}>{m.date}</td><td><span className={`badge ${TYPES[m.type][1]}`}>{TYPES[m.type][0]}</span></td>
+              <td style={{ whiteSpace: 'nowrap' }}>{m.date}{m.edited && <small className="w-sub" title={`Edited by ${m.edited}`}>edited</small>}</td><td><span className={`badge ${TYPES[m.type][1]}`}>{TYPES[m.type][0]}</span></td>
               <td className="w-codecell">{m.code}<small>{pName(m.product)}</small></td><td><SizeBadges sizes={m.sizes} /></td>
               <td className="num"><Signed m={m} /></td>
-              <td>{m.invoice ? `#${m.invoice}` : en(m.place)}{m.invoice && m.place ? <small className="w-sub">{en(m.place)}</small> : null}</td><td>{en(m.note)}</td><td>{m.by}</td>
-              {currentUser.isBoss && <td className="ta-right"><button type="button" className="x-icon-btn red" title="Delete wrong entry (Boss only)" onClick={() => remove(m)}><Trash2 size={14} /></button></td>}
+              <td>{m.invoice ? `#${m.invoice}` : en(m.place)}{m.invoice && m.place ? <small className="w-sub">{en(m.place)}</small> : null}</td><td>{en(m.note)}</td><td className="num"><b>{fmtNum(w.byCode[m.code]?.stock || 0)}</b></td><td className="num">{fmtNum(w.byCode[m.code]?.returned || 0)}</td>
+              <td className="w-rowacts">{canEdit(m) && <button type="button" className="x-icon-btn" title="Edit this entry" aria-label="Edit this entry" onClick={() => setEdit(m)}><Pencil size={14} /></button>}
+                {currentUser.isBoss && <button type="button" className="x-icon-btn red" title="Delete (Boss only)" aria-label="Delete this entry" onClick={() => remove(m)}><Trash2 size={14} /></button>}</td>
             </tr>
           ))}</tbody>
+          {moves.length > 1 && <tfoot><tr><td colSpan={4}>Total of {fmtNum(moves.length)} entries</td><td className="num">{sum > 0 ? '+' : ''}{fmtNum(sum)}</td><td colSpan={5} /></tr></tfoot>}
         </table>
       </div>
+      {edit && <EditModal m={edit} w={w} onClose={() => setEdit(null)} />}
     </Card>
+  );
+}
+
+// =========================================================================
+// EDIT ONE ENTRY
+// =========================================================================
+const EDIT_COL = { receive: 'wh_receive', sale: 'wh_sale', return: 'wh_return', damaged: 'wh_return', shop: 'wh_dispatch', office: 'wh_office', officeBack: 'wh_office_back', other: 'wh_other', adjust: 'wh_adjust' };
+const DATA_KEY = { wh_receive: 'recv', wh_sale: 'sales', wh_return: 'returns', wh_dispatch: 'disp', wh_office: 'office', wh_office_back: 'officeBack', wh_other: 'others', wh_adjust: 'adjust' };
+const canEdit = (m) => !!EDIT_COL[m.type];
+
+function EditModal({ m, w, onClose }) {
+  const { getRecords, updateRecord, notify, currentUser, todayStr } = useERP();
+  const col = EDIT_COL[m.type];
+  const rec = getRecords(col).find(r => r._id === m.id);
+  const take = TAKE[m.type];
+  const sale = m.type === 'sale';
+  const ret = col === 'wh_return';
+  const oneOrder = !sale || (rec?.orders || []).length === 1;
+  const [date, setDate] = useState(m.date || '');
+  const [code, setCode] = useState(m.code);
+  const [val, setVal] = useState(() => Object.fromEntries(Object.entries(m.sizes).map(([k, v]) => [k, String(v)])));
+  const [invoice, setInvoice] = useState(m.invoice || '');
+  const [source, setSource] = useState(rec?.source || SOURCES[0]);
+  const [place, setPlace] = useState(take ? rec?.[take.place] || '' : '');
+  const [person, setPerson] = useState(take ? rec?.[take.who] || '' : '');
+  const [cond, setCond] = useState(rec?.condition || GOOD);
+  const [note, setNote] = useState((take ? rec?.remarks : rec?.note) || '');
+  const [busy, run] = useBusy();
+  if (!rec) return null;
+  // An entry that others point to keeps its code, so the two cannot drift apart
+  const order = m.invoice ? w.invoices[m.invoice] : null;
+  const taken = m.type === 'office' ? w.atOffice.find(x => x.id === m.id) : null;
+  const officeTouched = m.type === 'office' && (!taken || sumSizes(taken.back) > 0);
+  const locked = !!rec.sendId || (ret && !!order) || m.type === 'officeBack' || officeTouched;
+  const stopped = sale && order && (order.cancelled || order.items.some(it => sumSizes(it.back)))
+    ? (order.cancelled ? 'This order is cancelled, so it cannot be edited.' : 'Part of this order has already come back. Edit or delete the return first.')
+    : officeTouched ? 'Some of these pieces have already come back. Edit or delete that entry first.' : '';
+  const sizes = sortSizes([...w.baseSizes, ...Object.keys(m.sizes), ...Object.keys(w.byCode[normCode(code)]?.sizes || {}).filter(s => s !== NO_SIZE)], w.baseSizes);
+  const clean = cleanSizes(val);
+  const qty = sumSizes(clean);
+  const product = w.byCode[normCode(code)]?.product || rec.product || m.product;
+  const patch = sale
+    ? (() => {
+      const orders = rec.orders.map((o, i) => (i !== m.orderNo ? o : { ...o, invoice: normInvoice(invoice), items: o.items.map((it, k) => (k !== m.itemNo ? it : { ...it, code: normCode(code), product, sizes: clean })) }));
+      return { orders, qty: orders.reduce((a, o) => a + o.items.reduce((b, it) => b + sumSizes(it.sizes), 0), 0), date, ...(oneOrder ? { source } : {}) };
+    })()
+    : { date, code: locked ? rec.code : normCode(code), product, sizes: clean, ...(col === 'wh_receive' ? { qtyReceived: qty } : { qty }), ...(take ? { [take.place]: place, [take.who]: person, remarks: note } : { note }), ...(ret ? { condition: cond } : {}) };
+
+  // Try the change on a copy of the books first: it may not leave any size below zero that was fine before
+  const problem = (() => {
+    if (stopped) return stopped;
+    if (!normCode(code)) return 'Enter a code.';
+    if (!Object.keys(clean).length) return 'Enter at least one size. To remove the whole entry, ask the Boss to delete it.';
+    const inv = normInvoice(invoice);
+    if (sale && inv && inv !== m.invoice && w.invoices[inv] && !w.invoices[inv].cancelled) return `Invoice ${inv} is already used by another sale.`;
+    if (['sale', 'shop', 'office', 'other'].includes(m.type) && !w.byCode[normCode(code)]) return `Code ${normCode(code)} is not in ${w.brand} stock.`;
+    if (ret && order) {
+      const sold = {}; const back = {};
+      order.items.filter(it => it.code === m.code).forEach(it => { Object.entries(it.sizes).forEach(([s, v]) => { sold[s] = num(sold[s]) + v; }); Object.entries(it.back).forEach(([s, v]) => { back[s] = num(back[s]) + v; }); });
+      const bad = Object.entries(clean).find(([s, v]) => v > num(sold[s]) - num(back[s]) + num(m.sizes[s]));
+      if (bad) return `Only ${num(sold[bad[0]]) - num(back[bad[0]]) + num(m.sizes[bad[0]])} pcs of ${sizeLabel(bad[0])} can come back from this invoice.`;
+    }
+    if (m.type === 'officeBack') {
+      const open = w.atOffice.find(x => x.id === m.refId)?.left || {};
+      const bad = Object.entries(clean).find(([s, v]) => v > num(open[s]) + num(m.sizes[s]));
+      if (bad) return `Only ${num(open[bad[0]]) + num(m.sizes[bad[0]])} pcs of ${sizeLabel(bad[0])} went out.`;
+    }
+    const key = DATA_KEY[col];
+    const after = buildBrands({ ...w.data, [key]: w.data[key].map(r => (r._id === m.id ? { ...r, ...patch } : r)) })[w.brand];
+    const minus = after.rows.flatMap(r => Object.entries(r.sizes).filter(([s, v]) => v.stock < 0 && v.stock < num(w.byCode[r.code]?.sizes[s]?.stock)).map(([s, v]) => `${r.code} ${sizeLabel(s)} (${v.stock})`));
+    return minus.length ? `This would leave less than zero in stock: ${minus.slice(0, 3).join(', ')}.` : '';
+  })();
+  const save = (e) => {
+    e.preventDefault();
+    run(async () => {
+      if (await updateRecord(m.id, { ...patch, editedBy: currentUser.name, editedOn: todayStr })) { notify('Entry updated, stock corrected ✓', 'ok'); onClose(); }
+    });
+  };
+  return (
+    <Modal wide title={`Edit: ${TYPES[m.type][0]} — ${m.code}`} sub="Stock corrects itself as soon as you save" onClose={onClose}>
+      <form onSubmit={save}>
+        <CodeList rows={w.rows} />
+        <div className="w-two">
+          <label className="field"><span>Date</span><input className="input" type="date" required value={date} onChange={e => setDate(e.target.value)} /></label>
+          <label className="field"><span>Code</span><input className="input w-code" list="wh-codes" required disabled={locked} value={code} onChange={e => setCode(e.target.value)} autoComplete="off" /></label>
+          {sale && <label className="field"><span>Invoice</span><input className="input w-code" value={invoice} onChange={e => setInvoice(e.target.value)} /></label>}
+          {sale && oneOrder && <label className="field"><span>Order came from</span><select className="input" value={source} onChange={e => setSource(e.target.value)}>{[...new Set([...SOURCES, source])].map(x => <option key={x}>{x}</option>)}</select></label>}
+          {take && <label className="field"><span>{take.placeLabel}</span><GrowSelect value={place} onChange={setPlace} configKey={take.key} defaults={take.defaults} ask={take.ask} /></label>}
+          {take && <label className="field"><span>Who took it</span><input className="input" value={person} onChange={e => setPerson(e.target.value)} /></label>}
+          {ret && <div className="field"><span>Condition</span><div className="w-chips">{[[GOOD, '✓ Good'], [DAMAGED, '✕ Damaged']].map(([k, l]) => <button key={k} type="button" className={`x-chip ${cond === k ? 'on' : ''}`} onClick={() => setCond(k)}>{l}</button>)}</div></div>}
+          {!sale && <label className="field"><span>{take ? 'Remarks' : 'Note'}</span><input className="input" value={en(note)} onChange={e => setNote(e.target.value)} /></label>}
+        </div>
+        <SizeGrid sizes={sizes} value={val} onChange={setVal} signed={m.type === 'adjust'} />
+        {problem && <div className="w-alert"><AlertTriangle size={15} /> {problem}</div>}
+        <div className="w-foot end"><span className="w-muted">Was {sizeText(m.sizes)}</span><button type="button" className="btn btn-ghost" onClick={onClose}>Close</button><button type="submit" className="btn btn-primary" disabled={busy || !!problem}><Check size={15} /> Save change</button></div>
+      </form>
+    </Modal>
   );
 }
 
@@ -644,12 +801,12 @@ function HistoryTab({ w }) {
     .filter(m => type === 'all' || m.type === type)
     .filter(m => !s || [m.code, m.invoice, pName(m.product), m.product, en(m.place), m.note].some(x => normCode(x).includes(s)));
   return (
-    <MoveTable title="Full history" icon={ClipboardList} moves={moves} height={600} right={
+    <MoveTable w={w} title="Full history" icon={ClipboardList} moves={moves} height={600} right={
       <div className="toolbar">
         <div className="search-box"><Search size={15} /><input className="input" placeholder="Code, invoice, name…" value={q} onChange={e => setQ(e.target.value)} /></div>
         <select className="input" style={{ width: 160 }} value={type} onChange={e => setType(e.target.value)} aria-label="Type"><option value="all">All types</option>{Object.entries(TYPES).filter(([k]) => k !== 'send').map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select>
         <select className="input" style={{ width: 130 }} value={scope} onChange={e => setScope(e.target.value)} aria-label="Period"><option value="day">This day</option><option value="month">This month</option><option value="all">All time</option></select>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => downloadCsv(`stock-history-${workDate}.csv`, ['Date', 'Brand', 'Type', 'Code', 'Product', 'Sizes', 'Pieces', 'Invoice', 'Place', 'Note', 'By'], moves.map(m => [m.date, w.brand, TYPES[m.type][0], m.code, pName(m.product), sizeText(m.sizes), signed(m), m.invoice, en(m.place), en(m.note), m.by]))}><Download size={14} /> CSV</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => downloadCsv(`stock-history-${workDate}.csv`, ['Date', 'Brand', 'Type', 'Code', 'Product', 'Sizes', 'Pieces', 'Invoice', 'Place', 'Note', 'In stock', 'Entered by', 'Edited'], moves.map(m => [m.date, w.brand, TYPES[m.type][0], m.code, pName(m.product), sizeText(m.sizes), signed(m), m.invoice, en(m.place), en(m.note), w.byCode[m.code]?.stock, m.by, m.edited]))}><Download size={14} /> CSV</button>
       </div>} />
   );
 }
@@ -695,6 +852,7 @@ const ENTRY = {
   sold: ['Add online sale', 'The pieces come out of the warehouse right away'],
   shop: ['Send to shop', 'The pieces come out of the warehouse right away'],
   returned: ['Add return', 'Good pieces go back into the warehouse right away'],
+  office: ['Send to head office', 'Model shoots and other work. Use "Came back" in the Head office tab when the pieces return.'],
   other: ['Add to Others', 'Boss guests, gifts, staff — the pieces come out of the warehouse right away'],
 };
 function EntryModal({ w, what, start, onClose }) {
@@ -758,12 +916,12 @@ function CountModal({ w, initialCode = '', onClose }) {
   sizes.forEach(s => { const d = num(val[s]) - num(row?.sizes[s]?.stock); if (d) delta[s] = d; });
   const net = sumSizes(delta);
   return (
-    <Modal wide title={`Count stock — ${w.brand}`} sub="Enter what is really on the shelf now. Use it for old stock, for splitting sizes, or to fix a difference." onClose={onClose}>
+    <Modal wide title={`Edit stock — ${w.brand}`} sub="Enter what is really on the shelf now. Use it for old stock, for splitting sizes, or to fix a difference." onClose={onClose}>
       <form onSubmit={e => {
         e.preventDefault();
         if (!window.confirm(`Code ${normCode(code)}: stock ${fmtNum(row?.stock || 0)} → ${pcs((row?.stock || 0) + net)}. Save?`)) return;
         run(async () => {
-          const ok = await addRecord('wh_adjust', { date: workDate, brand: w.brand, code: normCode(code), product: row?.product || product, sizes: delta, qty: net, note: note || (row ? 'Stock count' : 'Opening stock'), by: currentUser.name });
+          const ok = await addRecord('wh_adjust', { date: workDate, brand: w.brand, code: normCode(code), product: row?.product || product, sizes: delta, qty: net, note: note || (row ? 'Set by hand' : 'Opening stock'), by: currentUser.name });
           if (ok) { notify(`Code ${normCode(code)}: stock updated ✓`, 'ok'); if (initialCode) onClose(); else { setCode(''); setVal({}); setNote(''); setByHand(false); } }
         });
       }}>
@@ -771,7 +929,7 @@ function CountModal({ w, initialCode = '', onClose }) {
         <div className="w-two">
           <label className="field"><span>Code *</span><input className="input w-code" list="wh-codes" required value={code} onChange={e => { const was = row; const r = w.byCode[normCode(e.target.value)]; setCode(e.target.value); setByHand(false); if (r) { setVal(fill(e.target.value)); setProduct(r.product); } else if (was) setVal({}); }} placeholder="e.g. 26-392" autoComplete="off" /></label>
           <label className="field"><span>Product *</span>{row && row.product ? <input className="input" value={pName(row.product)} disabled /> : <ProductSelect required value={product} onChange={setProduct} />}</label>
-          <label className="field"><span>Reason</span><input className="input" value={note} onChange={e => setNote(e.target.value)} placeholder={row ? 'Stock count' : 'Opening stock'} /></label>
+          <label className="field"><span>Reason</span><input className="input" value={note} onChange={e => setNote(e.target.value)} placeholder={row ? 'Set by hand' : 'Opening stock'} /></label>
         </div>
         {loose > 0 && <div className="w-hint">{pcs(loose)} have no size yet. Type the pieces of each size — "No size" goes down by itself.</div>}
         <SizeGrid sizes={sizes} value={val} onChange={change} allowZero />
@@ -794,13 +952,13 @@ function CodeModal({ code, w, onClose, onCount, onEntry }) {
   if (!r) return null;
   const otherBrand = BRANDS.find(b => b !== w.brand);
   const sizes = sortSizes(Object.keys(r.sizes).filter(s => s !== NO_SIZE || r.sizes[s].received || r.sizes[s].stock), w.baseSizes);
-  const lines = [['sent', 'Factory sent'], ['received', 'Received'], ['adjusted', 'Stock count'], ['sorted', 'Size found when sold'], ['returned', 'Returned (+)'], ['sold', 'Online sale (−)'], ['shop', 'To shops (−)'], ['other', 'Others (−)'], ['damaged', 'Damaged return']].filter(([k]) => sizes.some(s => r.sizes[s][k]));
+  const lines = [['sent', 'Factory sent'], ['received', 'Received'], ['adjusted', 'Set by hand'], ['sorted', 'Size found when sold'], ['returned', 'Returned (+)'], ['sold', 'Online sale (−)'], ['shop', 'To shops (−)'], ['office', 'At head office (−)'], ['other', 'Others (−)'], ['damaged', 'Damaged return']].filter(([k]) => sizes.some(s => r.sizes[s][k]));
   const moves = w.moves.filter(m => m.code === code);
   const hasOrders = moves.some(m => m.type === 'sale');
   const move = () => {
     if (!window.confirm(`Move code ${code} (${pcs(r.stock)}) and all its entries from ${w.brand} to ${otherBrand}?`)) return;
     run(async () => {
-      const recs = ['wh_send', 'wh_receive', 'wh_adjust', 'wh_dispatch', 'wh_other', 'wh_return'].flatMap(getRecords).filter(x => brandOf(x) === w.brand && normCode(x.code) === code);
+      const recs = ['wh_send', 'wh_receive', 'wh_adjust', 'wh_dispatch', 'wh_other', 'wh_office', 'wh_office_back', 'wh_return'].flatMap(getRecords).filter(x => brandOf(x) === w.brand && normCode(x.code) === code);
       for (const x of recs) if (!await updateRecord(x._id, { brand: otherBrand })) return;
       notify(`Code ${code} moved to ${otherBrand} ✓`, 'ok'); onClose();
     });
@@ -813,11 +971,11 @@ function CodeModal({ code, w, onClose, onCount, onEntry }) {
           <tfoot><tr><td>In stock now</td>{sizes.map(s => <td key={s} className="num">{fmtNum(r.sizes[s].stock)}</td>)}<td className="num">{fmtNum(r.stock)}</td></tr></tfoot></table>
       </div>
       <div className="w-acts">
-        {[['sold', ShoppingCart, 'Sell'], ['shop', Store, 'To shop'], ['other', Gift, 'Others'], ['returned', Undo2, 'Return'], ['received', Plus, 'Add stock']].map(([k, Icon, l]) => <button key={k} type="button" onClick={() => onEntry(k, { code, product: r.product })}><Icon size={16} /> {l}</button>)}
+        {[['sold', ShoppingCart, 'Sell'], ['shop', Store, 'To shop'], ['office', Building2, 'Head office'], ['other', Gift, 'Others'], ['returned', Undo2, 'Return'], ['received', Plus, 'Add stock']].map(([k, Icon, l]) => <button key={k} type="button" onClick={() => onEntry(k, { code, product: r.product })}><Icon size={16} /> {l}</button>)}
       </div>
       <div className="w-foot end" style={{ marginBottom: 12 }}>
         {currentUser.isBoss && !hasOrders && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={move}><ArrowRight size={14} /> Move to {otherBrand}</button>}
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onCount(code)}><Scale size={14} /> Count this code</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onCount(code)}><Pencil size={14} /> Edit stock</button>
       </div>
       <div className="w-ledger">{moves.slice(0, 60).map((m, i) => (
         <div key={i}><span className={`badge ${TYPES[m.type][1]}`}>{TYPES[m.type][0]}</span><span>{m.date}</span><SizeBadges sizes={m.sizes} /><span className="w-grow">{[m.invoice && `#${m.invoice}`, en(m.place), en(m.note)].filter(Boolean).join(' • ')}</span><Signed m={m} /></div>
@@ -834,6 +992,7 @@ const METRICS = {
   received: { label: 'Received', icon: PackageCheck, color: '#15803D', types: ['receive'], about: 'What came from the factory' },
   sold: { label: 'Online sale', icon: ShoppingCart, color: '#1D4ED8', types: ['sale', 'cancel'], about: 'What online orders took, cancelled orders already taken off' },
   shop: { label: 'To shops', icon: Store, color: '#B45309', types: ['shop'], about: 'What each shop was given' },
+  office: { label: 'Head office', icon: Building2, color: '#BE185D', types: ['office', 'officeBack'], about: 'What is at the head office and not back yet' },
   returned: { label: 'Returned', icon: Undo2, color: '#6D28D9', types: ['return'], about: 'What came back in good condition' },
   other: { label: 'Others', icon: Gift, color: '#475569', types: ['other'], about: 'Boss guests, gifts, staff and samples' },
 };
@@ -841,13 +1000,13 @@ const METRICS = {
 function StockCells({ r, cols, low }) {
   return cols.map(c => {
     const v = r.sizes[c];
-    const used = v && (v.stock || (c !== NO_SIZE && (v.received || v.adjusted || v.sold || v.returned || v.shop || v.other)));
+    const used = v && (v.stock || (c !== NO_SIZE && (v.received || v.adjusted || v.sold || v.returned || v.shop || v.other || v.office)));
     return <td key={c} className="w-c">{!used ? <span className="w-cell none">·</span> : <span className={`w-cell ${v.stock <= 0 ? 'out' : c !== NO_SIZE && v.stock <= low ? 'low' : ''}`}>{fmtNum(v.stock)}</span>}</td>;
   });
 }
 
 // Product list; clicking a product drops its codes down underneath
-function ProductList({ w, metric, groups, search, onCode, onEntry }) {
+function ProductList({ w, metric, groups, search, onCode, onEntry, onEdit }) {
   const [open, setOpen] = useState('');
   const m = METRICS[metric];
   const max = Math.max(1, ...groups.map(g => g.qty));
@@ -871,15 +1030,19 @@ function ProductList({ w, metric, groups, search, onCode, onEntry }) {
             <div className="w-drop"><div className="w-drop-in" inert={!isOpen}>
               <div className="table-wrap">
                 <table className="erp-table w-stock">
-                  <thead><tr><th>Code</th>{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">{isStock ? 'In stock' : 'Pieces'}</th>{isStock && <><th style={{ minWidth: 130 }}>Left</th><th className="num">Sold</th><th className="num">Returned</th></>}</tr></thead>
+                  <thead><tr><th>Code</th>{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">{isStock ? 'In stock' : 'Pieces'}</th>{isStock ? <><th style={{ minWidth: 120 }}>Left</th><th className="num">Sold</th></> : <th className="num">In stock</th>}<th className="num">Returned</th><th /></tr></thead>
                   <tbody>{g.codes.map(c => (
                     <tr key={c.code} className="w-row" tabIndex={0} onClick={() => onCode(c.code)} onKeyDown={e => { if (e.key === 'Enter') onCode(c.code); }}>
                       <td className="w-codecell">{c.code}</td>
                       {isStock ? <StockCells r={c} cols={cols} low={w.low} /> : cols.map(s => <td key={s} className="w-c">{c.sizes[s] ? <span className="w-cell plain">{fmtNum(c.sizes[s])}</span> : <span className="w-cell none">·</span>}</td>)}
                       <td className="num w-total">{fmtNum(c.qty)}</td>
-                      {isStock && <><td><div className="w-left"><div><i className={c.left <= 15 ? 'red' : c.left <= 40 ? 'amber' : ''} style={{ width: `${Math.max(0, Math.min(100, c.left))}%` }} /></div><span>{c.left}%</span></div></td><td className="num">{fmtNum(c.sold)}</td><td className="num">{fmtNum(c.returned)}</td></>}
+                      {isStock && <><td><div className="w-left"><div><i className={c.left <= 15 ? 'red' : c.left <= 40 ? 'amber' : ''} style={{ width: `${Math.max(0, Math.min(100, c.left))}%` }} /></div><span>{c.left}%</span></div></td><td className="num">{fmtNum(c.sold)}</td></>}
+                      {!isStock && <td className="num"><b>{fmtNum(w.byCode[c.code]?.stock || 0)}</b></td>}
+                      <td className="num">{fmtNum(w.byCode[c.code]?.returned || 0)}</td>
+                      <td className="w-rowacts"><button type="button" className="x-icon-btn" title={`Edit stock of ${c.code}`} aria-label={`Edit stock of ${c.code}`} onClick={e => { e.stopPropagation(); onEdit(c.code); }} onKeyDown={e => e.stopPropagation()}><Pencil size={14} /></button></td>
                     </tr>
                   ))}</tbody>
+                  {g.codes.length > 1 && <tfoot><tr><td>Total</td>{cols.map(c => <td key={c} className="w-c">{fmtNum(g.codes.reduce((a, x) => a + num(isStock ? x.sizes[c]?.stock : x.sizes[c]), 0))}</td>)}<td className="num">{fmtNum(g.qty)}</td>{isStock ? <><td /><td className="num">{fmtNum(g.codes.reduce((a, x) => a + x.sold, 0))}</td></> : <td className="num">{fmtNum(g.codes.reduce((a, x) => a + num(w.byCode[x.code]?.stock), 0))}</td>}<td className="num">{fmtNum(g.codes.reduce((a, x) => a + num(w.byCode[x.code]?.returned), 0))}</td><td /></tr></tfoot>}
                 </table>
               </div>
               <button type="button" className="btn btn-ghost btn-sm w-addin" onClick={() => onEntry(isStock ? 'received' : metric, isStock ? { product: g.product } : undefined)}><Plus size={14} /> {isStock ? `Add a code or pieces to ${pName(g.product)}` : ENTRY[metric][0]}</button>
@@ -888,6 +1051,51 @@ function ProductList({ w, metric, groups, search, onCode, onEntry }) {
         );
       })}
     </div>
+  );
+}
+
+// Pieces that came in and went out on each of the last 14 days
+function InOutChart({ w }) {
+  const { workDate } = useERP();
+  const [at, setAt] = useState(null);
+  const days = useMemo(() => Array.from({ length: 14 }, (_, i) => {
+    const d = shiftDate(workDate, i - 13);
+    const day = w.moves.filter(m => m.date === d && m.dir);
+    const sum = (sign) => day.reduce((a, m) => a + (Math.sign(m.dir * m.qty) === sign ? Math.abs(m.qty) : 0), 0);
+    return { d, in: sum(1), out: sum(-1) };
+  }), [w.moves, workDate]);
+  const peak = Math.max(...days.map(x => Math.max(x.in, x.out)));
+  const unit = 10 ** Math.floor(Math.log10(Math.max(4, peak)));
+  const top = [1, 2, 4, 6, 8, 10].map(k => k * unit).find(v => v >= peak && v % 2 === 0) || 4;
+  const label = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return (
+    <Card>
+      <SectionHead title="In and out, last 14 days" right={<div className="w-legend"><span><i className="in" />In</span><span><i className="out" />Out</span></div>} />
+      <div className="w-chart" onMouseLeave={() => setAt(null)}>
+        <div className="w-axis" aria-hidden="true">{[top, top / 2, 0].map(v => <span key={v}>{fmtNum(v)}</span>)}</div>
+        <div className="w-plot">
+          {days.map((x, i) => (
+            <button key={x.d} type="button" className="w-day" aria-label={`${label(x.d)}: ${x.in} in, ${x.out} out`} onMouseEnter={() => setAt(i)} onFocus={() => setAt(i)} onBlur={() => setAt(null)}>
+              <span><i className="in" style={{ height: `${(x.in / top) * 100}%` }} /><i className="out" style={{ height: `${(x.out / top) * 100}%` }} /></span>
+              <small>{i % 2 === 1 ? label(x.d) : ''}</small>
+              {at === i && <em className={i > 9 ? 'left' : ''}><b>{label(x.d)}</b><span><i className="in" />In <b>{fmtNum(x.in)}</b></span><span><i className="out" />Out <b>{fmtNum(x.out)}</b></span></em>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+// Sizes that are finished or nearly finished
+function LowList({ w, rows, onCode }) {
+  const list = rows.flatMap(r => Object.entries(r.sizes).filter(([s, v]) => s !== NO_SIZE && (v.received || v.adjusted || v.sold) && v.stock <= w.low).map(([s, v]) => ({ code: r.code, product: r.product, size: s, stock: v.stock }))).sort((a, b) => a.stock - b.stock);
+  return (
+    <Card>
+      <SectionHead title="Running low" sub={list.length ? `${list.length} ${list.length === 1 ? 'size has' : 'sizes have'} ${w.low} pcs or fewer` : undefined} />
+      {list.length === 0 ? <div className="w-none"><Check size={24} /><b>Every size is fine</b><span>Nothing is at {w.low} pcs or below</span></div>
+        : <div className="w-low">{list.slice(0, 30).map(x => <button key={`${x.code}${x.size}`} type="button" onClick={() => onCode(x.code)}><b>{x.code}</b><span>{pName(x.product)}</span><i>{sizeLabel(x.size)}</i><em className={x.stock <= 0 ? 'out' : ''}>{x.stock <= 0 ? 'Finished' : `${x.stock} left`}</em></button>)}</div>}
+    </Card>
   );
 }
 
@@ -904,15 +1112,14 @@ function StockBoard({ w, all, go }) {
   const detail = useRef(null);
   const m = METRICS[metric];
   const moves = useMemo(() => w.moves.filter(x => period === 'all' || (period === 'day' ? x.date === workDate : String(x.date || '').slice(0, 7) === workDate.slice(0, 7))), [w.moves, period, workDate]);
-  const live = w.rows.filter(r => r.base || r.stock || r.sold || r.shop || r.other || r.returned);
+  const live = w.rows.filter(r => r.base || r.stock || r.sold || r.shop || r.other || r.office || r.returned);
   const stock = live.reduce((a, r) => a + r.stock, 0);
   const base = live.reduce((a, r) => a + r.base, 0);
-  const counted = live.reduce((a, r) => a + r.adjusted, 0);
-  const sent = w.rows.reduce((a, r) => a + r.sent, 0);
-  const received = w.rows.reduce((a, r) => a + r.received, 0);
-  const out = live.reduce((a, r) => a + r.sold + r.shop + r.other - r.returned, 0);
-  const leftPct = base > 0 ? Math.max(0, Math.min(100, Math.round((stock / base) * 100))) : 0;
-  const sum = (k) => (k === 'stock' ? stock : moves.filter(x => METRICS[k].types.includes(x.type)).reduce((a, x) => a + (x.type === 'cancel' ? -1 : 1) * x.qty, 0));
+  const byHand = live.reduce((a, r) => a + r.byHand + r.adjusted, 0);
+  const fromFactory = live.reduce((a, r) => a + r.received - r.byHand, 0);
+  const out = live.reduce((a, r) => a + r.sold + r.shop + r.other + r.office - r.returned, 0);
+  const leftPct = base > 0 ? Math.max(0, Math.min(100, Math.floor((stock / base) * 100))) : 0;
+  const sum = (k) => (k === 'stock' ? stock : moves.filter(x => METRICS[k].types.includes(x.type)).reduce((a, x) => a + (x.type === 'cancel' || x.type === 'officeBack' ? -1 : 1) * x.qty, 0));
   const sizeTotals = sortSizes([...w.baseSizes, ...live.flatMap(r => Object.keys(r.sizes).filter(s => r.sizes[s].stock))], w.baseSizes).map(s => [s, live.reduce((a, r) => a + num(r.sizes[s]?.stock), 0)]);
   const isLow = (r) => Object.entries(r.sizes).some(([s, v]) => s !== NO_SIZE && (v.received || v.adjusted || v.sold) && v.stock <= w.low);
   const below = live.flatMap(r => Object.entries(r.sizes).filter(([, v]) => v.stock < 0).map(([s, v]) => `${r.code} ${sizeLabel(s)} (${v.stock})`));
@@ -932,7 +1139,7 @@ function StockBoard({ w, all, go }) {
   const inStock = new Set(live.map(r => pName(r.product)));
   const empty = getConfig('fac_products', FAC_PRODUCTS).filter(c => !inStock.has(en(c)));
   const entries = moves.filter(x => m.types.includes(x.type));
-  const places = Object.entries(entries.reduce((a, x) => { const k = en(x.place) || '—'; a[k] = (a[k] || 0) + (x.type === 'cancel' ? -1 : 1) * x.qty; return a; }, {})).filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
+  const places = Object.entries(entries.reduce((a, x) => { const k = en(x.place) || '—'; a[k] = (a[k] || 0) + (x.type === 'cancel' || x.type === 'officeBack' ? -1 : 1) * x.qty; return a; }, {})).filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
   const pick = (k) => {
     setMetric(k); setQ(''); setOnly('all');
     const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -941,19 +1148,19 @@ function StockBoard({ w, all, go }) {
   return (
     <>
       {w.pending.length > 0 && <button type="button" className="w-waiting" onClick={() => go('receive')}><Truck size={18} /><span><b>{w.pending.length} {w.pending.length === 1 ? 'delivery' : 'deliveries'}</b> from the factory waiting — {pcs(w.pending.reduce((a, x) => a + num(x.qty), 0))}</span><em>Receive <ArrowRight size={15} /></em></button>}
-      {below.length > 0 && <div className="w-alert"><AlertTriangle size={15} /> More pieces went out than came in: {below.slice(0, 6).join(', ')}{below.length > 6 ? ` and ${below.length - 6} more` : ''}. Count these codes to correct them.</div>}
+      {below.length > 0 && <div className="w-alert"><AlertTriangle size={15} /> More pieces went out than came in: {below.slice(0, 6).join(', ')}{below.length > 6 ? ` and ${below.length - 6} more` : ''}. Use Edit stock on these codes to correct them.</div>}
 
       <div className={`w-hero ${BRAND_LOOK[w.brand].cls}`}>
         <div className="w-hero-main">
           <span>{w.brand} — in warehouse now</span>
           <b><Count value={stock} /><small> pcs</small></b>
           <div className="w-meter"><i style={{ width: `${leftPct}%` }} /></div>
-          <span>{leftPct}% of {pcs(base)} still here • {codesText(live.filter(r => r.stock > 0).length)}{counted ? ` • ${counted > 0 ? '+' : ''}${fmtNum(counted)} by stock count` : ''}</span>
+          <span>{leftPct}% of {pcs(base)} still here • {codesText(live.filter(r => r.stock > 0).length)}</span>
         </div>
         <div>
           <div className="w-pipe">
-            {[[Factory, 'Factory sent', sent], [PackageCheck, 'Received', received], [Warehouse, 'In stock', stock], [Send, 'Went out', out]].map(([Icon, l, v], i) => (
-              <React.Fragment key={l}>{i > 0 && <i className="w-wire" style={{ animationDelay: `${i * -0.4}s` }} />}<div><span className="w-node"><Icon size={18} /></span><b>{fmtNum(v)}</b><small>{l}</small></div></React.Fragment>
+            {[[Factory, 'From factory', fromFactory], [Hand, 'Added by hand', byHand], [Warehouse, 'In stock', stock], [Send, 'Went out', out]].map(([Icon, l, v], i) => (
+              <React.Fragment key={l}>{i === 1 ? <i className="w-plus">+</i> : i > 1 && <i className="w-wire" style={{ animationDelay: `${i * -0.4}s` }} />}<div><span className="w-node"><Icon size={18} /></span><b>{fmtNum(v)}</b><small>{l}</small></div></React.Fragment>
             ))}
           </div>
           <div className="w-split">{sizeTotals.map(([k, v]) => <div key={k}><small>{sizeLabel(k)}</small><b>{fmtNum(v)}</b></div>)}</div>
@@ -968,6 +1175,8 @@ function StockBoard({ w, all, go }) {
         </button>
       ))}</div>
 
+      {metric === 'stock' && live.length > 0 && <div className="w-over"><InOutChart w={w} /><LowList w={w} rows={live} onCode={setCode} /></div>}
+
       <div ref={detail} className="w-detail" key={metric}>
         <Card>
           <SectionHead icon={m.icon} title={m.label} sub={metric === 'stock' ? `Click a category to drop down its codes • yellow = ${w.low} or fewer • red = finished` : `${m.about} • ${pcs(sum(metric))}`} right={
@@ -977,7 +1186,7 @@ function StockBoard({ w, all, go }) {
               <div className="search-box"><Search size={15} /><input className="input" placeholder="Code or category…" value={q} onChange={e => setQ(e.target.value)} /></div>
               {metric === 'stock' && <>
                 <select className="input" style={{ width: 130 }} value={only} onChange={e => setOnly(e.target.value)} aria-label="Filter"><option value="all">All codes</option><option value="low">Low stock</option><option value="out">Finished</option></select>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCount('')}><Scale size={14} /> Count stock</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCount('')}><Pencil size={14} /> Edit stock</button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                   const v = window.prompt('Sizes, separated by commas:', w.baseSizes.join(', '));
                   if (v === null) return;
@@ -995,14 +1204,14 @@ function StockBoard({ w, all, go }) {
                 downloadCsv(`${w.brand.replace(/\W+/g, '-')}-${metric}.csv`, ['Product', 'Code', ...cols.map(sizeLabel), 'Pieces'], groups.flatMap(g => g.codes.map(c => [pName(g.product), c.code, ...cols.map(x => (metric === 'stock' ? c.sizes[x]?.stock : c.sizes[x]) || 0), c.qty])));
               }}><Download size={14} /> CSV</button>
             </div>} />
-          {(metric === 'shop' || metric === 'other' || metric === 'sold') && places.length > 0 && <div className="w-places">{places.map(([k, v]) => <span key={k}>{k}<b>{fmtNum(v)}</b></span>)}</div>}
-          <ProductList w={w} metric={metric} groups={groups} search={s} onCode={setCode} onEntry={addEntry} />
+          {['shop', 'office', 'other', 'sold'].includes(metric) && places.length > 0 && <div className="w-places">{places.map(([k, v]) => <span key={k}>{k}<b>{fmtNum(v)}</b></span>)}</div>}
+          <ProductList w={w} metric={metric} groups={groups} search={s} onCode={setCode} onEntry={addEntry} onEdit={setCount} />
           {metric === 'stock' && !s && only === 'all' && <div className="w-empties">
             {empty.length > 0 && <span className="w-muted">Categories with no stock yet — click one to add</span>}
             <div>{empty.map(c => <button key={c} type="button" onClick={() => addEntry('received', { product: c })}><b>{en(c)}</b><Plus size={15} /></button>)}<button type="button" className="new" onClick={() => setCats(true)}><b>New category</b><Plus size={15} /></button></div>
           </div>}
         </Card>
-        {metric !== 'stock' && entries.length > 0 && <MoveTable title={`${m.label} — every entry`} moves={entries} />}
+        {metric !== 'stock' && entries.length > 0 && <MoveTable w={w} title={`${m.label} — every entry`} moves={entries} />}
         {metric === 'received' && <StockReconcile w={w} />}
       </div>
       {code && <CodeModal code={code} w={w} onClose={() => setCode(null)} onCount={c => { setCode(null); setCount(c); }} onEntry={(k, st) => { setCode(null); addEntry(k, st); }} />}
@@ -1057,12 +1266,13 @@ export function WarehouseDesk() {
       <NoticeBoard />
       <AssignedInbox role="warehouse" />
       <BrandSwitch all={all} value={brand} onChange={choose} />
-      <MiniTabs value={tab} onChange={setTab} max={7} tabs={[
+      <MiniTabs value={tab} onChange={setTab} max={8} tabs={[
         { id: 'stock', label: 'Dashboard', icon: Boxes },
         { id: 'receive', label: 'Receive', icon: PackageCheck, count: w.pending.length },
         { id: 'sale', label: 'Orders', icon: ShoppingCart },
         { id: 'return', label: 'Returns', icon: Undo2 },
         { id: 'shop', label: 'To shops', icon: Store },
+        { id: 'office', label: 'Head office', icon: Building2, count: w.atOffice.length || undefined },
         { id: 'other', label: 'Others', icon: Gift },
         { id: 'history', label: 'History', icon: ClipboardList },
       ]} />
@@ -1071,16 +1281,17 @@ export function WarehouseDesk() {
         {tab === 'stock' && <StockBoard w={w} all={all} go={setTab} />}
         {tab === 'receive' && (
           <>
+            <TabTotals w={w} types={['receive']} extra={['Waiting to receive', w.pending.reduce((a, x) => a + num(x.qty), 0)]} />
             <Card>
               <SectionHead icon={PackageCheck} title={`From the factory — ${brand}`} sub="If the count matches, one click receives it. If not, change the number and the factory sees the difference." />
               {w.pending.length === 0 ? <div className="x-empty">Everything has been received ✓</div> : w.pending.map(s => <ReceiveBox key={s._id} s={s} w={w} />)}
             </Card>
-            <MoveTable title={`Received in ${workDate.slice(0, 7)}`} moves={w.moves.filter(m => m.type === 'receive' && String(m.date || '').slice(0, 7) === workDate.slice(0, 7))} empty="Nothing received this month" />
+            <MoveTable w={w} title={`Received in ${workDate.slice(0, 7)}`} moves={w.moves.filter(m => m.type === 'receive' && String(m.date || '').slice(0, 7) === workDate.slice(0, 7))} empty="Nothing received this month" />
           </>
         )}
         {tab === 'sale' && <SaleTab w={w} />}
         {tab === 'return' && <ReturnTab w={w} />}
-        {(tab === 'shop' || tab === 'other') && <TakeOutTab w={w} kind={tab} />}
+        {TAKE[tab] && <TakeOutTab w={w} kind={tab} />}
         {tab === 'history' && <HistoryTab w={w} />}
       </div>
     </div>
@@ -1127,15 +1338,35 @@ export const STOCK_CSS = `
   .w-split small { font-size: 12.5px; font-weight: 700; color: var(--soft); white-space: nowrap; } .w-split b { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
   .w-cards-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 2px 12px; font-size: 13px; color: var(--muted); }
   .w-chips { display: flex; gap: 8px; flex-wrap: wrap; }
-  .w-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
-  .w-card { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 10px; text-align: left; font: inherit; cursor: pointer; padding: 14px 16px; border-radius: 16px; border: 2px solid var(--border); background: #fff; color: var(--text-strong); animation: w-rise .45s var(--ease) backwards; transition: border-color .2s, box-shadow .2s, transform .2s var(--ease); }
+  .w-cards { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .w-over { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: 16px; margin-bottom: 18px; align-items: stretch; animation: w-rise .45s var(--ease) backwards; } .w-over > .card { margin: 0; }
+  .w-legend { display: flex; gap: 16px; font-size: 13px; color: var(--text); } .w-legend span { display: flex; align-items: center; gap: 6px; } .w-legend i, .w-day em i { width: 10px; height: 10px; border-radius: 3px; }
+  .w-legend .in, .w-plot .in { background: #1D4ED8; } .w-legend .out, .w-plot .out { background: #E07A1F; }
+  .w-chart { display: grid; grid-template-columns: auto 1fr; gap: 10px; margin-top: 6px; }
+  .w-axis { height: 170px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 12px; color: var(--muted); font-family: var(--font-num); } .w-axis span { line-height: 0; }
+  .w-plot { display: flex; background: linear-gradient(#E7EBF0, #E7EBF0) 0 0 / 100% 1px no-repeat, linear-gradient(#E7EBF0, #E7EBF0) 0 85px / 100% 1px no-repeat, linear-gradient(#B9C4D1, #B9C4D1) 0 170px / 100% 1px no-repeat; }
+  .w-day { flex: 1; min-width: 0; position: relative; padding: 0; border: 0; background: transparent; font: inherit; cursor: default; } .w-day:hover, .w-day:focus-visible { background: rgba(29,78,216,.06); outline: none; }
+  .w-day > span { height: 170px; display: flex; align-items: flex-end; justify-content: center; gap: 2px; } .w-day > span i { width: 34%; max-width: 16px; border-radius: 4px 4px 0 0; transition: height .6s var(--ease); }
+  .w-day small { display: block; height: 20px; margin-top: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; display: flex; justify-content: center; }
+  .w-day em { position: absolute; z-index: 5; top: 8px; left: calc(100% + 4px); min-width: 108px; padding: 10px 12px; border-radius: 10px; background: #fff; border: 1px solid var(--border); box-shadow: 0 12px 28px -12px rgba(15,23,42,.35); font-style: normal; font-size: 12.5px; text-align: left; color: var(--text); pointer-events: none; } .w-day em.left { left: auto; right: calc(100% + 4px); }
+  .w-day em span { display: flex; align-items: center; gap: 6px; margin-top: 4px; } .w-day em span b { margin-left: auto; font-family: var(--font-num); } .w-day em b { color: var(--text-strong); }
+  .w-low { display: flex; flex-direction: column; max-height: 196px; overflow-y: auto; } .w-low button { display: grid; grid-template-columns: auto 1fr auto 74px; gap: 10px; align-items: center; font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; border: 0; border-bottom: 1px solid #EEF2F7; background: transparent; padding: 10px 4px; color: var(--text); } .w-low button:hover { background: #F4F8FF; }
+  .w-low b { font-family: var(--font-num); color: var(--text-strong); } .w-low span { color: var(--muted); } .w-low i { font-style: normal; font-weight: 800; padding: 2px 9px; border-radius: 7px; background: #F1F5F9; color: var(--text-strong); font-size: 12.5px; } .w-low em { font-style: normal; font-weight: 700; text-align: right; color: #8A4B08; } .w-low em.out { color: var(--red); }
+  .w-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; } .w-totals > div { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 12px 16px; color: var(--text-strong); } .w-totals span { display: block; font-size: 13px; color: var(--muted); } .w-totals span[aria-label] { display: inline; font-size: inherit; color: inherit; } .w-totals b { font-size: 24px; font-family: var(--font-num); font-variant-numeric: tabular-nums; } .w-totals small { margin-left: 5px; font-size: 12px; color: var(--muted); }
+  .w-totals .last { background: #0F2547; border-color: #0F2547; color: #fff; } .w-totals .last > span, .w-totals .last small { color: #BFD0EA; }
+  .w-office { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; } .w-office-item { border: 1px solid #EBCBDB; background: #FFF9FB; border-radius: 14px; padding: 14px 16px; }
+  .w-office-top, .w-office-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; } .w-office-qty { font-family: var(--font-num); font-size: 16px; color: var(--text-strong); }
+  .w-office-why { margin: 8px 0 12px; font-size: 13.5px; } .w-office-why b { color: var(--text-strong); } .w-office-why span { display: block; color: var(--muted); } .w-office-back { margin-top: 14px; }
+  .w-rowacts { white-space: nowrap; text-align: right; } .w-rowacts button + button { margin-left: 6px; }
+  .w-plus { flex: 1; text-align: center; font-style: normal; font-weight: 800; font-size: 20px; line-height: 42px; color: var(--soft); min-width: 12px; }
+  .w-card { display: grid; grid-template-columns: 1fr; justify-items: start; text-align: left; font: inherit; cursor: pointer; padding: 14px 16px; border-radius: 16px; border: 2px solid var(--border); background: #fff; color: var(--text-strong); animation: w-rise .45s var(--ease) backwards; transition: border-color .2s, box-shadow .2s, transform .2s var(--ease); }
   .w-card:hover { transform: translateY(-3px); box-shadow: 0 16px 28px -20px var(--k); }
   .w-card.on { border-color: var(--k); background: color-mix(in srgb, var(--k) 5%, #fff); }
   .w-card-ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--k); background: color-mix(in srgb, var(--k) 12%, #fff); transition: background .2s, color .2s; }
   .w-card.on .w-card-ic { background: var(--k); color: #fff; }
-  .w-card-l { font-size: 13.5px; font-weight: 700; }
-  .w-card b { grid-column: 1 / -1; margin-top: 10px; font-family: var(--font-num); font-size: 27px; line-height: 1.1; font-variant-numeric: tabular-nums; }
-  .w-card > small { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+  .w-card-l { font-size: 13.5px; font-weight: 700; margin-top: 10px; }
+  .w-card b { margin-top: 2px; font-family: var(--font-num); font-size: 27px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .w-card > small { font-size: 12px; color: var(--muted); }
   .w-places { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   .w-places span { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 10px; background: #F1F5F9; color: var(--text); } .w-places b { margin-left: 8px; font-family: var(--font-num); color: var(--text-strong); }
   .w-prods { display: flex; flex-direction: column; gap: 10px; }
@@ -1201,12 +1432,14 @@ export const STOCK_CSS = `
   .w-file { position: relative; overflow: hidden; cursor: pointer; } .w-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; } .w-file:focus-within { outline: 3px solid rgba(59,130,246,.45); outline-offset: 2px; }
   .w-sumline { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 8px; }
   .w-ledger { max-height: 300px; overflow-y: auto; } .w-ledger > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 2px; border-bottom: 1px solid #EEF2F7; font-size: 12.5px; } .w-grow { flex: 1; color: var(--muted); }
-  @media (max-width: 1180px) { .w-cards { grid-template-columns: repeat(3, 1fr); } .w-hero { grid-template-columns: 1fr; gap: 22px; } }
+  @media (max-width: 1320px) { .w-cards { grid-template-columns: repeat(4, 1fr); } }
+  @media (max-width: 1180px) { .w-over { grid-template-columns: minmax(0, 1fr); } .w-hero { grid-template-columns: 1fr; gap: 22px; } }
   @media (max-width: 700px) {
     .w-brands { gap: 8px; } .w-brand { flex-wrap: wrap; gap: 8px; padding: 12px; } .w-brand .w-mark { width: 34px; height: 34px; } .w-brand-name { font-size: 14.5px; flex-basis: 60%; } .w-brand-name small { font-size: 12px; } .w-brand-qty { width: 100%; font-size: 20px; }
     .w-cards { grid-template-columns: 1fr 1fr; } .w-hero { padding: 18px; } .w-hero-main > b { font-size: 40px; } .w-pipe > div { width: 64px; } .w-pipe b { font-size: 15px; }
+    .w-day:nth-child(4n) small { visibility: hidden; }
     .w-prod-head { grid-template-columns: 1fr auto 20px; gap: 10px; padding: 12px 14px; } .w-prod-bar, .w-prod-share { display: none; } .w-drop-in > .table-wrap { margin: 0 8px 8px; }
     .w-size { width: calc(33.33% - 7px); } .w-line-top .field { width: 100%; } .w-foot .btn { width: 100%; }
   }
-  @media (prefers-reduced-motion: reduce) { .w-page, .w-detail, .w-card, .w-prod, .w-wire, .w-waiting em svg { animation: none; } .w-brand, .w-card, .w-drop, .w-meter i, .w-prod-bar i { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .w-page, .w-detail, .w-over, .w-card, .w-prod, .w-wire, .w-waiting em svg { animation: none; } .w-brand, .w-card, .w-drop, .w-meter i, .w-prod-bar i, .w-day > span i { transition: none; } }
 `;

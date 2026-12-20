@@ -641,6 +641,8 @@ const ENTERPRISE_CSS = `
   .toast { position: fixed; right: 24px; bottom: 24px; z-index: 200; padding: 12px 18px; border-radius: 10px; font-size: 13px; font-weight: 600; color: #fff; }
   .toast.error { background: var(--red); }
   .toast.ok { background: #15803D; }
+  .new-version { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 190; display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 32px); padding: 10px 10px 10px 18px; border-radius: 14px; background: #0F2547; color: #fff; font-size: 13.5px; font-weight: 600; box-shadow: 0 18px 40px -16px rgba(10,24,48,.7); }
+  .new-version button { font: inherit; font-weight: 700; cursor: pointer; border: 0; border-radius: 10px; padding: 8px 16px; background: #fff; color: #0F2547; }
 
   .login-wrap { min-height: 100vh; width: 100%; display: flex; }
   .login-brand { flex: 1.1; background: linear-gradient(145deg, var(--navy) 0%, #1B3A68 100%); color: #fff; padding: 56px 64px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; text-align: left; }
@@ -797,6 +799,23 @@ export default function App() {
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterDept, setFilterDept] = useState('ALL');
   const [notice, setNotice] = useState(null);
+  // A page left open all day keeps running the old program after an update, so say when there is a new one
+  const [newVersion, setNewVersion] = useState(false);
+  useEffect(() => {
+    const own = document.querySelector('script[type="module"][src*="/assets/index-"]')?.getAttribute('src');
+    if (!own) return undefined; // development server
+    const check = async () => {
+      if (document.hidden) return;
+      try {
+        const html = await (await fetch('/', { cache: 'no-store' })).text();
+        const now = html.match(/\/assets\/index-[\w-]+\.js/)?.[0];
+        if (now && now !== own) setNewVersion(true);
+      } catch { /* offline: try again later */ }
+    };
+    const timer = setInterval(check, 120000);
+    document.addEventListener('visibilitychange', check);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); };
+  }, []);
 
   const [selectedHistoryDate, setSelectedHistoryDate] = useState(todayStr);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
@@ -954,12 +973,12 @@ export default function App() {
     return out;
   };
 
-  // Warehouse stock entries: the 20-second refresh asks only for new rows, and every
-  // 15th refresh (about 5 minutes) reads everything again to pick up deleted or edited ones.
-  const stockRows = useRef({ max: 0, polls: 0 });
+  // Warehouse stock entries: the 20-second refresh asks only for new rows. Edited and deleted
+  // ones are picked up by reading everything again: every minute, or every 5 once the list is long.
+  const stockRows = useRef({ max: 0, polls: 0, count: 0 });
   const fetchStockRows = async (silent) => {
     const c = stockRows.current;
-    const full = !silent || !c.max || (c.polls += 1) % 15 === 0;
+    const full = !silent || !c.max || (c.polls += 1) % (c.count < 3000 ? 3 : 15) === 0;
     const out = [];
     let after = full ? 0 : c.max;
     for (;;) {
@@ -969,6 +988,7 @@ export default function App() {
       if (data.length < 1000) break;
       after = data[data.length - 1].id;
     }
+    if (full) c.count = out.length;
     return { full, rows: out };
   };
 
@@ -1301,7 +1321,7 @@ export default function App() {
     try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
     setCurrentUser(null);
     setTasks([]);
-    stockRows.current = { max: 0, polls: 0 };
+    stockRows.current = { max: 0, polls: 0, count: 0 };
   };
 
   // Restore a session after page refresh (valid 12 hours, and only while the password is unchanged)
@@ -3136,6 +3156,7 @@ export default function App() {
         </div>
       )}
 
+      {newVersion && <div className="new-version" role="status"><span>নতুন আপডেট এসেছে • New update</span><button type="button" onClick={() => window.location.reload()}>Reload</button></div>}
       {notice && <div className={`toast ${notice.type}`}>{notice.text}</div>}
       {currentUser && alertList.length > 0 && (
         <div className="x-alert-bg">
