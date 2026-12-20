@@ -82,7 +82,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
   const moves = [];
   const get = (code, product) => {
     const k = normCode(code) || '?';
-    if (!codes[k]) codes[k] = { code: k, product: '', byHand: 0, ...blank(), sizes: {}, shops: {} };
+    if (!codes[k]) codes[k] = { code: k, product: '', byHand: 0, since: '', lastSale: '', ...blank(), sizes: {}, shops: {} };
     if (product && !codes[k].product) codes[k].product = product;
     return codes[k];
   };
@@ -101,6 +101,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
     const sizes = item.sizes;
     const row = get(item.code, item.product);
     const [col, dir, colDir] = EFFECT[type];
+    const had = row.stock > 0;
     const short = {};
     Object.entries(sizes).forEach(([s, v]) => {
       const c = row.sizes[s] = row.sizes[s] || blank();
@@ -134,6 +135,8 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
       if (type === 'receive') fillRequisitions(row.code, s, v);
       if (type === 'shop') row.shops[rec.shop || '—'] = (row.shops[rec.shop || '—'] || 0) + v;
     });
+    if (!had && row.stock > 0) row.since = rec.date || ''; // on the shelf again from this day
+    if (type === 'sale' && (rec.date || '') > row.lastSale) row.lastSale = rec.date;
     const move = { type, dir, short, id: rec._id, date: rec.date, code: row.code, product: item.product || row.product, sizes, qty: sumSizes(sizes), amount: n(rec.unitPrice) * sumSizes(sizes), by: rec.by, edited: rec.editedOn ? `${rec.editedBy || ''} ${rec.editedOn}`.trim() : '', ...extra };
     moves.push(move);
     return move;
@@ -272,6 +275,12 @@ export function groupMoves(moves, types) {
 // Pieces that can leave as this size: the ones marked with it, plus old pieces without a size
 const looseOf = (byCode, code) => Math.max(0, n(byCode[normCode(code)]?.sizes?.[NO_SIZE]?.stock));
 const ownOf = (byCode, code, size) => Math.max(0, n(byCode[normCode(code)]?.sizes?.[size]?.stock));
+// Days since a code that is in stock was last sold, or since it came in if it was never sold
+export const idleDays = (row, today) => {
+  const from = [row.since, row.lastSale].filter(Boolean).sort().pop();
+  return row.stock > 0 && from ? Math.max(0, Math.round((new Date(today) - new Date(from)) / 864e5)) : 0;
+};
+
 export const availOf = (byCode, code, size) => ownOf(byCode, code, size) + (size === NO_SIZE ? 0 : looseOf(byCode, code));
 
 // Adds up lines of the same code, then lists every size that is asked for more than the code can give

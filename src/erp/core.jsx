@@ -448,7 +448,6 @@ const GUIDES = {
   cc_leader_evening: ['প্রতি ঘণ্টার ফলো-আপ ধাপ সময়মতো ✓ করুন — দেরি হলে লাল দেখাবে', '"সেলস এন্ট্রি" ট্যাবে প্রতিজন এজেন্টের অর্ডার ও সেল লিখুন', 'শিফট শেষে সেলস রিপোর্ট চেক করুন'],
   reception: ['কেউ বাইরে গেলে নাম ও কারণ দিয়ে "বের হলো" এন্ট্রি দিন', 'ফিরে এলে তালিকা থেকে "ফিরেছে" চাপুন — সময় নিজে হিসাব হবে', 'ভিজিটর ও পার্সেল নিজ নিজ ট্যাবে লিখুন'],
   factory: ['সকালে "সেলাই / ফিনিশিং / প্রিন্ট" ট্যাবে আজকের টার্গেট দিন, দিন শেষে অর্জন লিখুন', 'তৈরি মাল "ওয়্যারহাউসে পাঠানো" ট্যাবে কোড ও সাইজ অনুযায়ী পিস দিয়ে পাঠান — ওয়্যারহাউস রিসিভ করবে', 'বাইরে কাজ দিলে "বাইরে কন্ট্রাক্ট", কিছু কিনলে "পারচেস" ট্যাবে লিখুন'],
-  warehouse: ['Open "Receive", count what the factory sent, and click once to add it to stock', 'Open "Orders" and enter the invoice, code and size — the pieces come out of stock', 'Open "Returns" when goods come back — they are added to stock again'],
   fabric_stock: ['নতুন কাপড় এলে "কাপড় যোগ করুন" দিয়ে এন্ট্রি দিন', 'কাপড় কাটিংয়ে দিলে "ব্যবহার" এন্ট্রিতে গজ, ওয়েস্টেজ, প্রোডাক্ট ও পিস লিখুন — স্টক নিজে কমবে', 'লাল দাগের লটগুলো শেষের পথে — সময়মতো অর্ডার দিন'],
 };
 export function DeptGuide({ deptId }) {
@@ -456,14 +455,13 @@ export function DeptGuide({ deptId }) {
   const key = `swerp_guide_${deptId}`;
   const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) !== 'closed'; } catch (e) { return true; } });
   if (!steps) return null;
-  const english = deptId === 'warehouse';
   const toggle = () => { const n = !open; setOpen(n); try { localStorage.setItem(key, n ? 'open' : 'closed'); } catch (e) { /* ignore */ } };
   if (!open) {
-    return <button type="button" className="x-guide-pill no-print" onClick={toggle}>💡 {english ? 'How to use this page' : 'এই পেজ কীভাবে ব্যবহার করবেন?'}</button>;
+    return <button type="button" className="x-guide-pill no-print" onClick={toggle}>💡 এই পেজ কীভাবে ব্যবহার করবেন?</button>;
   }
   return (
     <div className="x-guide no-print">
-      <div className="x-guide-head"><b>💡 {english ? 'Use this page in 3 steps' : '৩ ধাপে এই পেজ ব্যবহার করুন'}</b><button type="button" onClick={toggle}>{english ? 'Hide' : 'লুকান'} ✕</button></div>
+      <div className="x-guide-head"><b>💡 ৩ ধাপে এই পেজ ব্যবহার করুন</b><button type="button" onClick={toggle}>লুকান ✕</button></div>
       <div className="x-guide-steps">
         {steps.map((t, i) => <div key={i} className="x-guide-step" style={{ animationDelay: `${i * 80}ms` }}><span>{i + 1}</span><p>{t}</p></div>)}
       </div>

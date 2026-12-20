@@ -73,20 +73,25 @@ export function printPage(html) {
   document.body.appendChild(frame);
 }
 
-// req: { brand, no, date, by, note, sizes: ['M', …], lines: [{ code, style, sizes, total }] } — one line per code
+// req: { brand, logo, no, date, by, note, sizes: ['M', …], lines: [{ code, style, sizes, total }] }
+// One line per code, lines already in category order: all Panjabi first, then all Jackets, each with its own total.
 export function requisitionPage(req) {
   const total = (s) => req.lines.reduce((a, l) => a + (Number(l.sizes[s]) || 0), 0);
   const all = req.lines.reduce((a, l) => a + l.total, 0);
+  const groups = [];
+  req.lines.forEach((l) => { const g = groups[groups.length - 1]; if (g && g.style === l.style) g.lines.push(l); else groups.push({ style: l.style, lines: [l] }); });
+  let sl = 0;
+  const sum = (lines, s) => lines.reduce((a, l) => a + (Number(l.sizes[s]) || 0), 0);
   const cell = (v) => `<td class="n">${v ? Number(v).toLocaleString('en-IN') : ''}</td>`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Requisition ${esc(req.no)} ${esc(req.brand)} ${esc(req.date)}</title><style>
     @page { size: A4; margin: 14mm 12mm; } * { box-sizing: border-box; margin: 0; } body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 11pt; }
     header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: .6mm solid #000; padding-bottom: 3mm; margin-bottom: 5mm; } h1 { font-size: 19pt; } h2 { font-size: 12pt; font-weight: 400; margin-top: 1mm; }
     .meta { text-align: right; line-height: 1.5; } table { width: 100%; border-collapse: collapse; } th, td { border: .25mm solid #000; padding: 2mm 2.4mm; text-align: left; } th { background: #eee; } thead { display: table-header-group; } tr { break-inside: avoid; }
-    .n { text-align: center; width: 16mm; } .t { font-weight: 700; } .c { font-weight: 700; font-size: 12pt; } tfoot td { font-weight: 700; background: #eee; } .note { margin-top: 4mm; }
+    .n { text-align: center; width: 16mm; } .t { font-weight: 700; } .c { font-weight: 700; font-size: 12pt; } tfoot { display: table-row-group; } tfoot td { font-weight: 700; background: #ddd; font-size: 12pt; } .g td { font-weight: 700; font-size: 12.5pt; background: #111; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; break-after: avoid; } .sub td { font-weight: 700; background: #f2f2f2; } .note { margin-top: 4mm; }
     .sign { display: flex; justify-content: space-between; margin-top: 24mm; break-inside: avoid; } .sign div { width: 48mm; border-top: .25mm solid #000; padding-top: 1.5mm; text-align: center; font-size: 10pt; }
-  </style></head><body><header><div><h1>${esc(req.brand)}</h1><h2>Factory requisition</h2></div><div class="meta">No: <b>${esc(req.no)}</b><br>Date: <b>${esc(req.date)}</b><br>Total: <b>${all.toLocaleString('en-IN')} pcs</b></div></header>
+  </style></head><body><header><div>${req.logo ? `<img src="${esc(req.logo)}" alt="${esc(req.brand)}" style="height:19mm;display:block;margin-bottom:2mm">` : `<h1>${esc(req.brand)}</h1>`}<h2>Factory requisition</h2></div><div class="meta">No: <b>${esc(req.no)}</b><br>Date: <b>${esc(req.date)}</b><br>Total: <b>${all.toLocaleString('en-IN')} pcs</b></div></header>
   <table><thead><tr><th class="n">SL</th><th>Code</th><th>Style</th>${req.sizes.map((s) => `<th class="n">${esc(s)}</th>`).join('')}<th class="n">Total</th></tr></thead>
-  <tbody>${req.lines.map((l, i) => `<tr><td class="n">${i + 1}</td><td class="c">${esc(l.code)}</td><td>${esc(l.style)}</td>${req.sizes.map((s) => cell(l.sizes[s])).join('')}<td class="n t">${l.total.toLocaleString('en-IN')}</td></tr>`).join('')}</tbody>
+  ${groups.map((g) => `<tbody><tr class="g"><td colspan="${4 + req.sizes.length}">${esc(g.style)}</td></tr>${g.lines.map((l) => `<tr><td class="n">${++sl}</td><td class="c">${esc(l.code)}</td><td>${esc(l.style)}</td>${req.sizes.map((s) => cell(l.sizes[s])).join('')}<td class="n t">${l.total.toLocaleString('en-IN')}</td></tr>`).join('')}${groups.length > 1 ? `<tr class="sub"><td colspan="3">${esc(g.style)} total</td>${req.sizes.map((s) => cell(sum(g.lines, s))).join('')}<td class="n">${g.lines.reduce((a, l) => a + l.total, 0).toLocaleString('en-IN')}</td></tr>` : ''}</tbody>`).join('')}
   <tfoot><tr><td colspan="3">Total, ${req.lines.length} ${req.lines.length === 1 ? 'code' : 'codes'}</td>${req.sizes.map((s) => cell(total(s))).join('')}<td class="n">${all.toLocaleString('en-IN')}</td></tr></tfoot></table>
   ${req.note ? `<p class="note">Note: ${esc(req.note)}</p>` : ''}<div class="sign"><div>Prepared by${req.by ? `<br>${esc(req.by)}` : ''}</div><div>Approved by</div><div>Received by factory</div></div></body></html>`;
 }

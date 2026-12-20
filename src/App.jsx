@@ -36,35 +36,8 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 // =========================================================================
 // CUSTOM SWAPON'S WORLD LOGO COMPONENT
 // =========================================================================
-const SwaponLogo = ({ size = 42, showTagline = false, lightText = true }) => (
-  <div style={{ display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left' }}>
-    <div style={{
-      width: size, height: size, borderRadius: 11, backgroundColor: '#FFFFFF',
-      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-      boxShadow: '0 4px 12px rgba(0,0,0,0.18)', padding: 4
-    }}>
-      <svg viewBox="0 0 120 100" width="100%" height="100%">
-        <polygon points="8,24 34,24 44,44 56,44 46,58 26,58" fill="#E11D24" />
-        <polygon points="112,24 86,24 76,44 64,44 74,58 94,58" fill="#E11D24" />
-        <polygon points="60,6 76,22 66,32 56,22 46,32 76,62 60,94 44,78 54,68 64,78 74,68 44,38" fill="#0F172A" />
-      </svg>
-    </div>
-    <div style={{ textAlign: 'left' }}>
-      <div style={{
-        fontWeight: 800, fontSize: showTagline ? 19 : 15, lineHeight: 1.15,
-        color: lightText ? '#FFFFFF' : '#0F172A', letterSpacing: '0.02em'
-      }}>
-        SWAPON’S WORLD
-      </div>
-      <div style={{
-        fontSize: showTagline ? 11.5 : 10.5,
-        color: lightText ? '#93C5FD' : '#64748B',
-        marginTop: 2, fontWeight: 600
-      }}>
-        {showTagline ? 'Always Be Different • Enterprise ERP' : 'Always Be Different'}
-      </div>
-    </div>
-  </div>
+const SwaponLogo = ({ width = 150, dark = false }) => (
+  <img src={dark ? '/brand/logo-dark.png' : '/brand/logo-white.png'} alt="Swapon's World — Always Be Different" style={{ width, height: 'auto', display: 'block' }} />
 );
 
 // =========================================================================
@@ -474,7 +447,7 @@ const ENTERPRISE_CSS = `
 
   .app-shell { display: flex; width: 100%; min-height: 100vh; }
   .sidebar { width: 274px; background: var(--navy); color: #fff; display: flex; flex-direction: column; flex-shrink: 0; position: sticky; top: 0; height: 100vh; }
-  .sidebar-brand { padding: 18px 18px; border-bottom: 1px solid var(--navy-line); }
+  .sidebar-brand { padding: 20px 18px 18px; display: flex; justify-content: center; border-bottom: 1px solid var(--navy-line); }
   .sidebar-scroll { flex: 1; overflow-y: auto; padding: 12px 12px; }
   .nav-group-label { font-size: 10.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #7C93B3; padding: 14px 12px 6px; }
   .nav-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; margin-bottom: 2px; border-radius: 10px; border: none; background: transparent; color: #C5D1E3; cursor: pointer; text-align: left; font-size: 13px; font-weight: 500; transition: background .15s, color .15s; }
@@ -631,9 +604,10 @@ const ENTERPRISE_CSS = `
   .bar-val { font-size: 11px; font-weight: 700; color: var(--text-strong); }
 
   .cal-bar { position: relative; margin-bottom: 20px; }
-  .cal-bar-inner { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .cal-bar-inner { width: fit-content; max-width: 100%; margin: 0 auto; background: rgba(255,255,255,.9); backdrop-filter: blur(10px); border: 1px solid rgba(15,23,42,.08); border-radius: 999px; box-shadow: 0 14px 34px -16px rgba(15,37,71,.45); padding: 10px 12px; display: flex; justify-content: center; align-items: center; gap: 18px; flex-wrap: wrap; } .cal-bar-inner .btn, .cal-bar-inner .date-pill { border-radius: 999px; }
+  @media (max-width: 760px) { .cal-bar-inner { border-radius: 24px; gap: 10px; } }
   .date-pill { background: var(--primary-soft); color: var(--primary); padding: 4px 12px; border-radius: 8px; font-weight: 800; font-size: 12.5px; border: 1px solid #C7D7FB; }
-  .cal-pop { position: absolute; top: 58px; left: 0; z-index: 60; width: 340px; max-width: 92vw; background: var(--navy); color: #fff; border-radius: 14px; padding: 16px; border: 1px solid var(--navy-line); box-shadow: 0 24px 44px -12px rgba(8,23,41,.6); }
+  .cal-pop { position: absolute; top: calc(100% + 10px); left: 0; right: 0; margin: 0 auto; z-index: 60; width: 340px; max-width: 92vw; background: var(--navy); color: #fff; border-radius: 14px; padding: 16px; border: 1px solid var(--navy-line); box-shadow: 0 24px 44px -12px rgba(8,23,41,.6); }
   .cal-nav { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--navy-line); background: var(--navy-2); color: #fff; cursor: pointer; display: flex; align-items: center; }
   .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
   .cal-day { height: 40px; border-radius: 8px; cursor: pointer; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 2px; background: transparent; border: 1px solid var(--navy-2); }
@@ -1702,7 +1676,7 @@ export default function App() {
       <div className="login-wrap">
         <style>{ENTERPRISE_CSS}</style>
         <div className="login-brand">
-          <SwaponLogo size={48} showTagline lightText />
+          <SwaponLogo width={230} />
 
           <div className="login-brand-center">
             <h1 style={{ fontSize: 36, fontWeight: 800, lineHeight: 1.22, marginBottom: 14, textAlign: 'left', color: '#FFFFFF' }}>
@@ -1724,7 +1698,7 @@ export default function App() {
         <div className="login-form-col">
           <div className="login-card fade">
             <div style={{ marginBottom: 24 }}>
-              <SwaponLogo size={40} lightText={false} />
+              <SwaponLogo width={170} dark />
               <h2 style={{ fontSize: 21, fontWeight: 800, color: 'var(--text-strong)', marginTop: 20 }}>লগইন করুন</h2>
               <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 4 }}>আপনার ডিপার্টমেন্টের ইউজারনেম ও পাসওয়ার্ড দিন</p>
             </div>
@@ -2089,7 +2063,7 @@ export default function App() {
       {/* SIDEBAR */}
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <SwaponLogo size={38} lightText />
+          <SwaponLogo width={158} />
         </div>
 
         <div className="sidebar-scroll">
@@ -2160,7 +2134,7 @@ export default function App() {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             {currentUser.id === 'dashboard' && <span className="badge blue" style={{ padding: '6px 14px' }}>👑 Boss Access{activeDeptId === 'warehouse' ? '' : ' — সব প্যানেল আনলকড'}</span>}
-            {canAssign && <AssignTaskButton label="কাজ দিন" />}
+            {canAssign && <AssignTaskButton label={activeDeptId === 'warehouse' ? 'Give task' : 'কাজ দিন'} />}
             <button type="button" className="x-search-btn" onClick={() => setPaletteOpen(true)} title="যেকোনো ডিপার্টমেন্টে দ্রুত যান">
               <Search size={14} /> <span>{activeDeptId === 'warehouse' ? 'Quick search' : 'দ্রুত খুঁজুন'}</span> <kbd>Ctrl K</kbd>
             </button>

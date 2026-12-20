@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Warehouse, PackageCheck, Store, Send, Check, ClipboardCheck, Boxes, AlertTriangle, Truck, ShoppingCart, Undo2,
-  Plus, Trash2, Search, Download, Settings, Upload, ClipboardList, Factory, X, Gift, ChevronDown, ArrowRight, Ban, Pencil, Building2, Hand, Printer, Barcode, FileText
+  Plus, Trash2, Search, Download, Settings, Upload, ClipboardList, Factory, X, Gift, ChevronDown, ArrowRight, Ban, Pencil, Building2, Hand, Printer, Barcode, FileText, ArrowLeft, Shirt, LayoutGrid
 } from 'lucide-react';
-import { useERP, Card, SectionHead, PageHead, MiniTabs, Modal, AssignedInbox, NoticeBoard, num, fmtNum, shiftDate, downloadCsv } from './core.jsx';
+import { useERP, Card, SectionHead, Modal, AssignedInbox, NoticeBoard, num, fmtNum, shiftDate, downloadCsv } from './core.jsx';
 import { FAC_PRODUCTS, WH_SHOPS } from './Factory2.jsx';
 import {
   BRANDS, brandOf, NO_SIZE, DEFAULT_SIZES, GOOD, DAMAGED, toLatin, normCode, normInvoice, normSize, sumSizes, cleanSizes, sizeText, sortSizes,
-  buildBrands, sellPrice, groupMoves, availOf, shortages, parseOrders, checkOrders, dayOrders, guessCategory, CATEGORY_EN
+  buildBrands, sellPrice, groupMoves, availOf, shortages, parseOrders, checkOrders, dayOrders, idleDays, guessCategory, CATEGORY_EN
 } from './stock.js';
 import { PAPERS, labelsPage, printPage, requisitionPage } from './labels.js';
 
@@ -55,6 +55,10 @@ export function useWarehouse() {
   const sizeCfg = getConfig('wh_sizes', DEFAULT_SIZES);
   const baseSizes = useMemo(() => [...new Set(sizeCfg.map(normSize))].filter(s => s !== NO_SIZE), [sizeCfg]);
   const low = num(getConfig('wh_low', 10));
+  // Categories always come in the order of the category list, so Panjabi never mixes with Jacket
+  const catList = getConfig('fac_products', FAC_PRODUCTS).map(en);
+  const catRank = (p) => { const i = catList.indexOf(en(p)); return i < 0 ? catList.length : i; };
+  const byCategory = (a, b) => catRank(a.product) - catRank(b.product) || pName(a.product).localeCompare(pName(b.product)) || String(a.code).localeCompare(String(b.code), 'en', { numeric: true });
   const gotSend = new Set(recv.map(r => r.sendId));
   const recvOf = (id) => recv.filter(r => r.sendId === id).reduce((a, r) => a + num(r.qtyReceived), 0);
   const statusOf = (s) => {
@@ -63,7 +67,7 @@ export function useWarehouse() {
     return d === 0 ? ['Received in full ✓', 'green'] : d < 0 ? [`${fmtNum(-d)} short`, 'red'] : [`${fmtNum(d)} extra`, 'purple'];
   };
   const pending = sends.filter(s => !gotSend.has(s._id));
-  const of = (brand) => ({ ...brands[brand], data, brand, baseSizes, low, pending: pending.filter(s => brandOf(s) === brand) });
+  const of = (brand) => ({ ...brands[brand], data, brand, byCategory, baseSizes, low, pending: pending.filter(s => brandOf(s) === brand) });
   return { of, sends, recvOf, statusOf };
 }
 
@@ -152,14 +156,18 @@ const CodeList = ({ rows }) => <datalist id="wh-codes">{rows.map(r => <option ke
 const emptyLine = (start) => ({ key: Math.random().toString(36).slice(2), code: start?.code || '', product: start?.product || '', sizes: {} });
 
 // Regular and discount price of a code. Both are optional, but a discount must be lower than the regular price.
-const priceOf = (row) => ({ regular: row?.regular ? String(row.regular) : '', discount: row?.discount ? String(row.discount) : '' });
-const priceError = (p) => (num(p.discount) > 0 && num(p.discount) >= num(p.regular) ? 'The discount price must be lower than the regular price' : '');
+const percentOf = (regular, discount) => (num(regular) > 0 && num(discount) > 0 ? String(Math.round((1 - num(discount) / num(regular)) * 10000) / 100) : '');
+const priceOf = (row) => ({ regular: row?.regular ? String(row.regular) : '', discount: row?.discount ? String(row.discount) : '', percent: percentOf(row?.regular, row?.discount) });
+const priceError = (p) => (num(p.percent) >= 100 ? 'The discount must be below 100%' : num(p.percent) > 0 && !num(p.regular) ? 'Enter the regular price first' : '');
+// Type the regular price and the percentage; the discount price works itself out
 function PriceFields({ value, onChange }) {
-  const set = (k, raw) => onChange({ ...value, [k]: toLatin(raw).replace(/[^\d.]/g, '').slice(0, 9) });
+  const digits = (raw) => toLatin(raw).replace(/[^\d.]/g, '').slice(0, 9);
+  const off = (regular, percent) => (num(regular) > 0 && num(percent) > 0 && num(percent) < 100 ? String(Math.round(num(regular) * (1 - num(percent) / 100))) : '');
   return (
     <>
-      <label className="field"><span>Regular price (৳)</span><input className="input w-code" inputMode="decimal" value={value.regular} onChange={e => set('regular', e.target.value)} placeholder="e.g. 1500" /></label>
-      <label className="field"><span>Discount price (৳)</span><input className="input w-code" inputMode="decimal" value={value.discount} onChange={e => set('discount', e.target.value)} placeholder="if any" /></label>
+      <label className="field"><span>Regular price (৳)</span><input className="input w-code" inputMode="decimal" value={value.regular} onChange={e => { const regular = digits(e.target.value); onChange({ ...value, regular, discount: off(regular, value.percent) }); }} placeholder="e.g. 1500" /></label>
+      <label className="field"><span>Discount %</span><input className="input w-code" inputMode="decimal" value={value.percent ?? ''} onChange={e => { const percent = digits(e.target.value).slice(0, 5); onChange({ ...value, percent, discount: off(value.regular, percent) }); }} placeholder="e.g. 20" /></label>
+      <div className="field"><span>Discount price</span><output className="w-auto">{value.discount ? tk(value.discount) : '—'}</output></div>
     </>
   );
 }
@@ -228,7 +236,8 @@ function SizeBadges({ sizes }) {
 // =========================================================================
 // BRAND SWITCH — each shop has its own stock
 // =========================================================================
-const BRAND_LOOK = { [BRANDS[0]]: { mark: 'SW', cls: 'sw' }, [BRANDS[1]]: { mark: 'SR', cls: 'sr' } };
+const BrandMark = ({ brand }) => <span className="w-mark">{BRAND_LOOK[brand].logo ? <img src={BRAND_LOOK[brand].logo} alt="" /> : BRAND_LOOK[brand].mark}</span>;
+const BRAND_LOOK = { [BRANDS[0]]: { mark: 'SW', cls: 'sw', logo: '/brand/mark-dark.png' }, [BRANDS[1]]: { mark: 'SR', cls: 'sr' } };
 function BrandSwitch({ all, value, onChange }) {
   return (
     <div className="w-brands" role="tablist" aria-label="Brand">
@@ -236,7 +245,7 @@ function BrandSwitch({ all, value, onChange }) {
         const w = all.of(b);
         return (
           <button key={b} type="button" role="tab" aria-selected={value === b} className={`w-brand ${BRAND_LOOK[b].cls} ${value === b ? 'on' : ''}`} onClick={() => onChange(b)}>
-            <span className="w-mark">{BRAND_LOOK[b].mark}</span>
+            <BrandMark brand={b} />
             <span className="w-brand-name">{b}<small>{codesText(w.rows.filter(r => r.stock > 0).length)} in warehouse{w.pending.length ? ` • ${w.pending.length} waiting to receive` : ''}</small></span>
             <span className="w-brand-qty"><Count value={w.rows.reduce((a, r) => a + r.stock, 0)} /><small>pcs</small></span>
           </button>
@@ -282,7 +291,7 @@ export function WarehouseSend() {
       <Card>
         <SectionHead icon={Send} title="Send to Warehouse" sub="Pick the brand, type the code, then the pieces of each size — no barcode" />
         <form onSubmit={save}>
-          <div className="w-pick">{BRANDS.map(b => <button key={b} type="button" aria-pressed={brand === b} className={`${BRAND_LOOK[b].cls} ${brand === b ? 'on' : ''}`} onClick={() => setBrand(b)}><span className="w-mark">{BRAND_LOOK[b].mark}</span>{b}{brand === b && <Check size={16} />}</button>)}</div>
+          <div className="w-pick">{BRANDS.map(b => <button key={b} type="button" aria-pressed={brand === b} className={`${BRAND_LOOK[b].cls} ${brand === b ? 'on' : ''}`} onClick={() => setBrand(b)}><BrandMark brand={b} />{b}{brand === b && <Check size={16} />}</button>)}</div>
           <CodeLines lines={lines} setLines={setLines} w={w} mode="in" />
           <div className="w-foot">
             <label className="field" style={{ flex: 1 }}><span>Note / carton number</span><input className="input" value={note} onChange={e => setNote(e.target.value)} /></label>
@@ -885,11 +894,14 @@ function HistoryTab({ w }) {
 // =========================================================================
 // REQUISITION — what the factory has to make for orders that stock cannot cover
 // =========================================================================
-const printRequisition = (q, w) => {
+const sortedReq = (q, w) => ({ ...q, lines: q.lines.map(l => ({ ...l, product: w.byCode[l.code]?.product || l.product })).sort(w.byCategory) });
+const printRequisition = (req, w) => {
+  const q = sortedReq(req, w);
   const sizes = sortSizes(q.lines.flatMap(l => Object.keys(l.sizes)), w.baseSizes);
-  printPage(requisitionPage({ ...q, brand: w.brand, sizes: sizes.map(sizeLabel), lines: q.lines.map(l => ({ code: l.code, style: pName(w.byCode[l.code]?.product || l.product), sizes: Object.fromEntries(Object.entries(l.sizes).map(([s, v]) => [sizeLabel(s), v])), total: sumSizes(l.sizes) })) }));
+  printPage(requisitionPage({ ...q, brand: w.brand, logo: w.brand === BRANDS[0] ? `${window.location.origin}/brand/logo-dark.png` : '', sizes: sizes.map(sizeLabel), lines: q.lines.map(l => ({ code: l.code, style: pName(w.byCode[l.code]?.product || l.product), sizes: Object.fromEntries(Object.entries(l.sizes).map(([s, v]) => [sizeLabel(s), v])), total: sumSizes(l.sizes) })) }));
 };
-const csvRequisition = (q, w) => {
+const csvRequisition = (req, w) => {
+  const q = sortedReq(req, w);
   const sizes = sortSizes(q.lines.flatMap(l => Object.keys(l.sizes)), w.baseSizes);
   downloadCsv(`requisition-${q.no}-${q.date}.csv`, ['Code', 'Style', ...sizes.map(sizeLabel), 'Total'], q.lines.map(l => [l.code, pName(w.byCode[l.code]?.product || l.product), ...sizes.map(s => l.sizes[s] || ''), sumSizes(l.sizes)]));
 };
@@ -916,10 +928,11 @@ function NewRequisition({ w, rows }) {
       <div className="table-wrap">
         <table className="erp-table w-stock">
           <thead><tr><th>Code</th><th>Style</th>{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">To make</th></tr></thead>
-          <tbody>{rows.map(r => (
-            <tr key={r.code}><td className="w-codecell">{r.code}</td><td>{pName(r.product)}</td>
+          <tbody>{rows.map((r, i) => (
+            <React.Fragment key={r.code}>{(i === 0 || pName(rows[i - 1].product) !== pName(r.product)) && <tr className="w-catrow"><td colSpan={cols.length + 3}>{pName(r.product)} <span>{pcs(rows.filter(x => pName(x.product) === pName(r.product)).reduce((a, x) => a + sumSizes(val[x.code]), 0))}</span></td></tr>}
+            <tr><td className="w-codecell">{r.code}</td><td>{pName(r.product)}</td>
               {cols.map(c => <td key={c} className="w-c"><input className={`w-make ${num(val[r.code]?.[c]) ? 'on' : ''}`} inputMode="numeric" placeholder="·" aria-label={`${r.code} ${sizeLabel(c)} pieces`} value={val[r.code]?.[c] ?? ''} onChange={e => set(r.code, c, e.target.value)} onFocus={e => e.target.select()} /></td>)}
-              <td className="num w-total">{fmtNum(sumSizes(val[r.code]))}</td></tr>
+              <td className="num w-total">{fmtNum(sumSizes(val[r.code]))}</td></tr></React.Fragment>
           ))}</tbody>
           <tfoot><tr><td colSpan={2}>Total, {codesText(rows.length)}</td>{cols.map(c => <td key={c} className="w-c">{fmtNum(rows.reduce((a, r) => a + num(val[r.code]?.[c]), 0))}</td>)}<td className="num">{fmtNum(total)}</td></tr></tfoot>
         </table>
@@ -953,7 +966,7 @@ function RequisitionList({ w, title, openOnly }) {
               <div className="w-rowacts"><button type="button" className="x-icon-btn" title="Print or save as PDF" aria-label={`Print requisition ${q.no}`} onClick={() => printRequisition(q, w)}><Printer size={14} /></button><button type="button" className="x-icon-btn" title="Excel (CSV)" aria-label={`Download requisition ${q.no}`} onClick={() => csvRequisition(q, w)}><Download size={14} /></button>{currentUser.isBoss && <button type="button" className="x-icon-btn red" title="Delete (Boss only)" aria-label={`Delete requisition ${q.no}`} onClick={() => window.confirm(`Delete requisition ${q.no}? Its pieces go back to the "to make" list.`) && deleteRecord(q.id, true)}><Trash2 size={14} /></button>}</div>
             </div>
             {open === q.id && <div className="table-wrap"><table className="erp-table"><thead><tr><th>Code</th><th>Style</th>{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">Total</th><th className="num">To come</th></tr></thead>
-              <tbody>{q.lines.map((l, i) => <tr key={i}><td className="w-codecell">{l.code}</td><td>{pName(w.byCode[l.code]?.product || l.product)}</td>{cols.map(c => <td key={c} className="w-c">{l.sizes[c] ? fmtNum(l.sizes[c]) : '·'}</td>)}<td className="num"><b>{fmtNum(sumSizes(l.sizes))}</b></td><td className="num">{fmtNum(sumSizes(l.left))}</td></tr>)}</tbody></table>{q.note && <div className="w-muted" style={{ padding: 12 }}>Note: {q.note}</div>}</div>}
+              <tbody>{sortedReq(q, w).lines.map((l, i) => <tr key={i}><td className="w-codecell">{l.code}</td><td>{pName(w.byCode[l.code]?.product || l.product)}</td>{cols.map(c => <td key={c} className="w-c">{l.sizes[c] ? fmtNum(l.sizes[c]) : '·'}</td>)}<td className="num"><b>{fmtNum(sumSizes(l.sizes))}</b></td><td className="num">{fmtNum(sumSizes(l.left))}</td></tr>)}</tbody></table>{q.note && <div className="w-muted" style={{ padding: 12 }}>Note: {q.note}</div>}</div>}
           </div>
         );
       })}</div>}
@@ -963,8 +976,8 @@ function RequisitionList({ w, title, openOnly }) {
 
 function RequisitionTab({ w }) {
   const { workDate } = useERP();
-  const rows = w.rows.filter(r => sumSizes(r.toMake)).sort((a, b) => sumSizes(b.toMake) - sumSizes(a.toMake));
-  const day = dayOrders(w.moves, workDate);
+  const rows = w.rows.filter(r => sumSizes(r.toMake)).sort(w.byCategory);
+  const day = dayOrders(w.moves, workDate).sort(w.byCategory);
   const sum = (k) => day.reduce((a, r) => a + sumSizes(r[k]), 0);
   const asked = w.requisitions.reduce((a, q) => a + Math.max(0, q.qty - q.received), 0);
   return (
@@ -1203,57 +1216,6 @@ function StockCells({ r, cols, low }) {
   });
 }
 
-// Product list; clicking a product drops its codes down underneath
-function ProductList({ w, metric, groups, search, onCode, onEntry, onEdit }) {
-  const [print, setPrint] = useState(null);
-  const [open, setOpen] = useState('');
-  const m = METRICS[metric];
-  const max = Math.max(1, ...groups.map(g => g.qty));
-  const total = groups.reduce((a, g) => a + g.qty, 0);
-  const isStock = metric === 'stock';
-  if (!groups.length) return <div className="w-none"><m.icon size={26} /><b>{search ? 'No match' : 'Nothing here yet'}</b><span>{search ? 'Try another code or category' : isStock ? 'Add stock by hand, or receive what the factory sends' : `${m.label} entries show here by category and code`}</span>{!search && <button type="button" className="btn btn-primary" style={{ marginTop: 10 }} onClick={() => onEntry(isStock ? 'received' : metric)}><Plus size={15} /> {ENTRY[isStock ? 'received' : metric][0]}</button>}</div>;
-  return (
-    <div className="w-prods">
-      {print && <LabelModal w={w} items={[{ code: print.code, product: print.product, sizes: Object.fromEntries(Object.entries(print.sizes).filter(([, v]) => v.stock > 0).map(([k, v]) => [k, v.stock])) }]} onClose={() => setPrint(null)} />}
-      {groups.map((g, i) => {
-        const isOpen = !!search || open === g.product || groups.length === 1;
-        const cols = sortSizes([...(isStock ? w.baseSizes : []), ...g.codes.flatMap(c => Object.keys(c.sizes).filter(s => (isStock ? c.sizes[s].stock : c.sizes[s])))], w.baseSizes);
-        return (
-          <div key={g.product} className={`w-prod ${isOpen ? 'open' : ''}`} style={{ animationDelay: `${Math.min(i, 10) * 45}ms` }}>
-            <button type="button" className="w-prod-head" aria-expanded={isOpen} onClick={() => setOpen(open === g.product ? '' : g.product)}>
-              <span className="w-prod-name">{pName(g.product)}<small>{codesText(g.codes.length)}</small></span>
-              <span className="w-prod-bar"><i style={{ width: `${Math.max(0, (g.qty / max) * 100)}%` }} /></span>
-              <span className="w-prod-share">{total > 0 ? Math.round((g.qty / total) * 100) : 0}%</span>
-              <b>{fmtNum(g.qty)}<small> pcs</small></b>
-              <ChevronDown size={18} className="w-chev" />
-            </button>
-            <div className="w-drop"><div className="w-drop-in" inert={!isOpen}>
-              <div className="table-wrap">
-                <table className="erp-table w-stock">
-                  <thead><tr><th>Code</th>{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">{isStock ? 'In stock' : 'Pieces'}</th>{isStock ? <><th className="num">Regular</th><th className="num">Discount</th><th style={{ minWidth: 96 }}>Left</th><th className="num">Sold</th></> : <th className="num">In stock</th>}<th className="num">Returned</th><th /></tr></thead>
-                  <tbody>{g.codes.map(c => (
-                    <tr key={c.code} className="w-row" tabIndex={0} onClick={() => onCode(c.code)} onKeyDown={e => { if (e.key === 'Enter') onCode(c.code); }}>
-                      <td className="w-codecell">{c.code}</td>
-                      {isStock ? <StockCells r={c} cols={cols} low={w.low} /> : cols.map(s => <td key={s} className="w-c">{c.sizes[s] ? <span className="w-cell plain">{fmtNum(c.sizes[s])}</span> : <span className="w-cell none">·</span>}</td>)}
-                      <td className="num w-total">{fmtNum(c.qty)}{isStock && c.due > 0 && <small className="w-due">{fmtNum(c.due)} to make</small>}</td>
-                      {isStock && <><td className="num">{c.regular ? <span className={c.discount ? 'w-old' : 'w-now'}>{tk(c.regular)}</span> : '—'}</td><td className="num">{c.discount ? <span className="w-now">{tk(c.discount)}</span> : '—'}</td><td><div className="w-left"><div><i className={c.left <= 15 ? 'red' : c.left <= 40 ? 'amber' : ''} style={{ width: `${Math.max(0, Math.min(100, c.left))}%` }} /></div><span>{c.left}%</span></div></td><td className="num">{fmtNum(c.sold)}</td></>}
-                      {!isStock && <td className="num"><b>{fmtNum(w.byCode[c.code]?.stock || 0)}</b></td>}
-                      <td className="num">{fmtNum(w.byCode[c.code]?.returned || 0)}</td>
-                      <td className="w-rowacts">{isStock && <button type="button" className="x-icon-btn" title={`Barcode labels of ${c.code}`} aria-label={`Barcode labels of ${c.code}`} onClick={e => { e.stopPropagation(); setPrint(c); }} onKeyDown={e => e.stopPropagation()}><Barcode size={14} /></button>}<button type="button" className="x-icon-btn" title={`Edit stock and price of ${c.code}`} aria-label={`Edit stock and price of ${c.code}`} onClick={e => { e.stopPropagation(); onEdit(c.code); }} onKeyDown={e => e.stopPropagation()}><Pencil size={14} /></button></td>
-                    </tr>
-                  ))}</tbody>
-                  {g.codes.length > 1 && <tfoot><tr><td>Total</td>{cols.map(c => <td key={c} className="w-c">{fmtNum(g.codes.reduce((a, x) => a + num(isStock ? x.sizes[c]?.stock : x.sizes[c]), 0))}</td>)}<td className="num">{fmtNum(g.qty)}</td>{isStock ? <><td colSpan={3} /><td className="num">{fmtNum(g.codes.reduce((a, x) => a + x.sold, 0))}</td></> : <td className="num">{fmtNum(g.codes.reduce((a, x) => a + num(w.byCode[x.code]?.stock), 0))}</td>}<td className="num">{fmtNum(g.codes.reduce((a, x) => a + num(w.byCode[x.code]?.returned), 0))}</td><td /></tr></tfoot>}
-                </table>
-              </div>
-              <button type="button" className="btn btn-ghost btn-sm w-addin" onClick={() => onEntry(isStock ? 'received' : metric, isStock ? { product: g.product } : undefined)}><Plus size={14} /> {isStock ? `Add a code or pieces to ${pName(g.product)}` : ENTRY[metric][0]}</button>
-            </div></div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 // Pieces that came in and went out on each of the last 14 days
 function InOutChart({ w }) {
   const { workDate } = useERP();
@@ -1299,11 +1261,122 @@ function LowList({ w, rows, onCode }) {
   );
 }
 
-function StockBoard({ w, all, go }) {
-  const { getConfig, setConfig, workDate, notify } = useERP();
+// In stock, but not sold for a week or more
+const IDLE_LIMIT = 7;
+function IdleList({ rows, today, onCode }) {
+  const list = rows.map(r => ({ ...r, days: idleDays(r, today) })).filter(r => r.days >= IDLE_LIMIT).sort((a, b) => b.days - a.days || b.stock - a.stock);
+  return (
+    <Card className={list.length ? 'w-idle' : ''}>
+      <SectionHead title="Not selling" sub={list.length ? `${codesText(list.length)} with no sale for ${IDLE_LIMIT} days or more` : undefined} />
+      {list.length === 0 ? <div className="w-none"><Check size={24} /><b>Everything is moving</b><span>A code shows here after {IDLE_LIMIT} days without a sale</span></div>
+        : <div className="w-low">{list.slice(0, 50).map(x => <button key={x.code} type="button" onClick={() => onCode(x.code)}><b>{x.code}</b><span>{pName(x.product)}</span><i>{pcs(x.stock)}</i><em className={x.days >= 30 ? 'out' : ''}>{x.days} days</em></button>)}</div>}
+    </Card>
+  );
+}
+
+// Codes with their sizes. Long lists are drawn 100 at a time so the page stays quick with thousands of codes.
+function CodeTable({ w, metric, codes, showCategory, onCode, onEdit }) {
+  const { todayStr } = useERP();
+  const [print, setPrint] = useState(null);
+  const [shown, setShown] = useState(100);
+  const isStock = metric === 'stock';
+  const qtyOf = (c, s) => num(isStock ? c.sizes[s]?.stock : c.sizes[s]);
+  const cols = sortSizes([...(isStock ? w.baseSizes : []), ...codes.flatMap(c => Object.keys(c.sizes).filter(s => qtyOf(c, s)))], w.baseSizes);
+  const sum = (f) => fmtNum(codes.reduce((a, c) => a + num(f(c)), 0));
+  return (
+    <>
+      {print && <LabelModal w={w} items={[{ code: print.code, product: print.product, sizes: Object.fromEntries(Object.entries(print.sizes).filter(([, v]) => v.stock > 0).map(([k, v]) => [k, v.stock])) }]} onClose={() => setPrint(null)} />}
+      <div className="table-wrap w-full">
+        <table className="erp-table w-stock">
+          <thead><tr><th>Code</th>{showCategory && <th>Category</th>}{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">{isStock ? 'In stock' : 'Pieces'}</th>{isStock ? <><th className="num">Regular</th><th className="num">Discount</th><th style={{ minWidth: 96 }}>Left</th><th className="num">Sold</th></> : <th className="num">In stock</th>}<th className="num">Returned</th><th /></tr></thead>
+          <tbody>{codes.length === 0 ? <tr><td colSpan={cols.length + 9} className="empty">No code found</td></tr> : codes.slice(0, shown).map(c => {
+            const days = isStock ? idleDays(c, todayStr) : 0;
+            return (
+              <tr key={`${c.product}|${c.code}`} className="w-row" tabIndex={0} onClick={() => onCode(c.code)} onKeyDown={e => { if (e.key === 'Enter') onCode(c.code); }}>
+                <td className="w-codecell">{c.code}{days >= IDLE_LIMIT && <small className="w-idle-tag">no sale {days} days</small>}</td>
+                {showCategory && <td>{pName(c.product)}</td>}
+                {isStock ? <StockCells r={c} cols={cols} low={w.low} /> : cols.map(s => <td key={s} className="w-c">{c.sizes[s] ? <span className="w-cell plain">{fmtNum(c.sizes[s])}</span> : <span className="w-cell none">·</span>}</td>)}
+                <td className="num w-total">{fmtNum(c.qty)}{isStock && c.due > 0 && <small className="w-due">{fmtNum(c.due)} to make</small>}</td>
+                {isStock ? <><td className="num">{c.regular ? <span className={c.discount ? 'w-old' : 'w-now'}>{tk(c.regular)}</span> : '—'}</td><td className="num">{c.discount ? <span className="w-now">{tk(c.discount)}</span> : '—'}</td><td><div className="w-left"><div><i className={c.left <= 15 ? 'red' : c.left <= 40 ? 'amber' : ''} style={{ width: `${Math.max(0, Math.min(100, c.left))}%` }} /></div><span>{c.left}%</span></div></td><td className="num">{fmtNum(c.sold)}</td></>
+                  : <td className="num"><b>{fmtNum(w.byCode[c.code]?.stock || 0)}</b></td>}
+                <td className="num">{fmtNum(w.byCode[c.code]?.returned || 0)}</td>
+                <td className="w-rowacts">{isStock && <button type="button" className="x-icon-btn" title={`Barcode labels of ${c.code}`} aria-label={`Barcode labels of ${c.code}`} onClick={e => { e.stopPropagation(); setPrint(c); }} onKeyDown={e => e.stopPropagation()}><Barcode size={14} /></button>}<button type="button" className="x-icon-btn" title={`Edit stock and price of ${c.code}`} aria-label={`Edit stock and price of ${c.code}`} onClick={e => { e.stopPropagation(); onEdit(c.code); }} onKeyDown={e => e.stopPropagation()}><Pencil size={14} /></button></td>
+              </tr>
+            );
+          })}</tbody>
+          {codes.length > 0 && <tfoot><tr><td colSpan={showCategory ? 2 : 1}>Total, {codesText(codes.length)}</td>{cols.map(s => <td key={s} className="w-c">{sum(c => qtyOf(c, s))}</td>)}<td className="num w-total">{sum(c => c.qty)}</td>{isStock ? <><td colSpan={3} /><td className="num">{sum(c => c.sold)}</td></> : <td className="num">{sum(c => w.byCode[c.code]?.stock)}</td>}<td className="num">{sum(c => w.byCode[c.code]?.returned)}</td><td /></tr></tfoot>}
+        </table>
+      </div>
+      {codes.length > shown && <button type="button" className="btn btn-ghost w-more" onClick={() => setShown(shown + 100)}>Show 100 more, {fmtNum(codes.length - shown)} left</button>}
+    </>
+  );
+}
+
+// Every category as a card; a card opens its own full page
+function CategoryCards({ metric, groups, empty, onOpen, onAdd, onNew }) {
+  const m = METRICS[metric];
+  const total = groups.reduce((a, g) => a + g.qty, 0);
+  const codes = groups.reduce((a, g) => a + g.codes.length, 0);
+  const card = (key, name, qty, count, Icon, i, all) => (
+    <button key={key} type="button" className={`w-cat ${all ? 'all' : ''}`} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }} onClick={() => onOpen(all ? null : key)}>
+      <span className="w-cat-top"><span className="w-cat-ic"><Icon size={19} /></span><ArrowRight size={17} className="w-cat-go" /></span>
+      <span className="w-cat-name">{name}</span><b><Count value={qty} /><small> pcs</small></b>
+      <span className="w-cat-foot"><i style={{ width: `${total > 0 ? Math.max(0, (qty / total) * 100) : 0}%` }} /></span><small>{codesText(count)}{!all && total > 0 ? ` • ${Math.round((qty / total) * 100)}%` : ''}</small>
+    </button>
+  );
+  return (
+    <div className="w-cats" style={{ '--k': m.color }}>
+      {card('__all__', 'All products', total, codes, LayoutGrid, 0, true)}
+      {groups.map((g, i) => card(g.product, pName(g.product), g.qty, g.codes.length, Shirt, i + 1))}
+      {empty.map(c => <button key={c} type="button" className="w-cat none" onClick={() => onAdd({ product: c })}><span className="w-cat-top"><span className="w-cat-ic"><Shirt size={19} /></span><Plus size={17} className="w-cat-go" /></span><span className="w-cat-name">{en(c)}</span><b>0<small> pcs</small></b><small>Click to add stock</small></button>)}
+      {onNew && <button type="button" className="w-cat new" onClick={onNew}><Plus size={24} /><span className="w-cat-name">New category</span></button>}
+    </div>
+  );
+}
+
+// The full page of one category, or of all products
+const SORTS = { code: ['Sort: code', null], most: ['Sort: most pieces', (a, b) => b.qty - a.qty], least: ['Sort: fewest pieces', (a, b) => a.qty - b.qty] };
+function CategoryPage({ w, metric, groups, product, startOnly = 'all', onOpen, onBack, onCode, onEdit, onEntry, children }) {
+  const [q, setQ] = useState('');
+  const [only, setOnly] = useState(startOnly);
+  const [sort, setSort] = useState('code');
+  const { todayStr } = useERP();
+  const m = METRICS[metric];
+  const isStock = metric === 'stock';
+  const s = normCode(q);
+  const isLow = (r) => Object.entries(r.sizes).some(([k, v]) => k !== NO_SIZE && (v.received || v.adjusted || v.sold) && v.stock <= w.low);
+  const codes = groups.filter(g => product === null || g.product === product).flatMap(g => g.codes.map(c => ({ ...c, product: g.product })))
+    .filter(c => !s || c.code.includes(s) || normCode(pName(c.product)).includes(s))
+    .filter(c => !isStock || only === 'all' || (only === 'low' ? isLow(c) : only === 'out' ? c.stock <= 0 : idleDays(c, todayStr) >= IDLE_LIMIT))
+    .sort((a, b) => (SORTS[sort][1] ? SORTS[sort][1](a, b) : 0) || w.byCategory(a, b));
+  const what = isStock ? 'received' : metric;
+  return (
+    <div className="w-catpage" style={{ '--k': m.color }}>
+      <div className="w-catpage-head">
+        <button type="button" className="w-back" onClick={onBack}><ArrowLeft size={18} /> Dashboard</button>
+        <div><span>{w.brand} • {m.label}</span><h2>{product === null ? 'All products' : pName(product)}</h2></div>
+        <b><Count value={codes.reduce((a, c) => a + c.qty, 0)} /><small> pcs in {codesText(codes.length)}</small></b>
+      </div>
+      <div className="w-chips w-catnav">{[[null, 'All products'], ...groups.map(g => [g.product, pName(g.product)])].map(([k, l]) => <button key={l} type="button" aria-pressed={product === k} className={`x-chip ${product === k ? 'on' : ''}`} onClick={() => onOpen(k)}>{l}</button>)}</div>
+      <Card>
+        <div className="toolbar w-catbar">
+          <div className="search-box"><Search size={15} /><input className="input" placeholder="Search a code…" value={q} onChange={e => setQ(e.target.value)} /></div>
+          {isStock && <select className="input" style={{ width: 150 }} value={only} onChange={e => setOnly(e.target.value)} aria-label="Filter"><option value="all">All codes</option><option value="low">Low stock</option><option value="out">Finished</option><option value="idle">Not selling</option></select>}
+          <select className="input" style={{ width: 180 }} value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort by">{Object.entries(SORTS).map(([k, x]) => <option key={k} value={k}>{x[0]}</option>)}</select>
+          <button type="button" className="btn btn-primary" onClick={() => onEntry(what, product && isStock ? { product } : undefined)}><Plus size={15} /> {ENTRY[what][0]}</button>
+        </div>
+        <CodeTable key={`${product}-${only}-${sort}-${s}`} w={w} metric={metric} codes={codes} showCategory={product === null} onCode={onCode} onEdit={onEdit} />
+      </Card>
+      {children}
+    </div>
+  );
+}
+
+function StockBoard({ w, all, go, seenDue, onSeen }) {
+  const { getConfig, setConfig, workDate, todayStr, notify } = useERP();
   const [metric, setMetric] = useState('stock');
   const [period, setPeriod] = useState('all');
-  const [only, setOnly] = useState('all');
+  const [page, setPage] = useState(undefined); // undefined: dashboard, null: all products, else one category
   const [q, setQ] = useState('');
   const [code, setCode] = useState(null);
   const [count, setCount] = useState(null);
@@ -1321,36 +1394,54 @@ function StockBoard({ w, all, go }) {
   const worth = live.reduce((a, r) => a + Math.max(0, r.stock) * r.price, 0);
   const leftPct = base > 0 ? Math.max(0, Math.min(100, Math.floor((stock / base) * 100))) : 0;
   const sum = (k) => (k === 'stock' ? stock : moves.filter(x => METRICS[k].types.includes(x.type)).reduce((a, x) => a + (x.type === 'cancel' || x.type === 'officeBack' ? -1 : 1) * x.qty, 0));
-  const sizeTotals = sortSizes([...w.baseSizes, ...live.flatMap(r => Object.keys(r.sizes).filter(s => r.sizes[s].stock))], w.baseSizes).map(s => [s, live.reduce((a, r) => a + num(r.sizes[s]?.stock), 0)]);
-  const isLow = (r) => Object.entries(r.sizes).some(([s, v]) => s !== NO_SIZE && (v.received || v.adjusted || v.sold) && v.stock <= w.low);
   const due = w.rows.reduce((a, r) => a + r.due, 0);
   const toMake = w.rows.reduce((a, r) => a + sumSizes(r.toMake), 0);
 
   let groups;
   if (metric === 'stock') {
     const by = {};
-    live.filter(r => (only === 'low' ? isLow(r) : only === 'out' ? r.stock <= 0 : true)).forEach(r => { const g = by[r.product] = by[r.product] || { product: r.product, qty: 0, codes: [] }; g.qty += r.stock; g.codes.push({ ...r, qty: r.stock }); });
+    live.forEach(r => { const g = by[r.product] = by[r.product] || { product: r.product, qty: 0, codes: [] }; g.qty += r.stock; g.codes.push({ ...r, qty: r.stock }); });
     groups = Object.values(by).sort((a, b) => b.qty - a.qty);
   } else groups = groupMoves(moves, m.types);
   const s = normCode(q);
-  if (s) {
-    groups = groups.map(g => (normCode(pName(g.product)).includes(s) || normCode(g.product).includes(s) ? g : { ...g, codes: g.codes.filter(c => c.code.includes(s)) }))
-      .filter(g => g.codes.length).map(g => ({ ...g, qty: g.codes.reduce((a, c) => a + c.qty, 0) }));
-  }
+  const found = s ? groups.flatMap(g => g.codes.filter(c => c.code.includes(s) || normCode(pName(g.product)).includes(s)).map(c => ({ ...c, product: g.product }))).sort(w.byCategory) : [];
   const addEntry = (what, start) => setEntry({ what, start });
   const inStock = new Set(live.map(r => pName(r.product)));
   const empty = getConfig('fac_products', FAC_PRODUCTS).filter(c => !inStock.has(en(c)));
   const entries = moves.filter(x => m.types.includes(x.type));
   const places = Object.entries(entries.reduce((a, x) => { const k = en(x.place) || '—'; a[k] = (a[k] || 0) + (x.type === 'cancel' || x.type === 'officeBack' ? -1 : 1) * x.qty; return a; }, {})).filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
   const pick = (k) => {
-    setMetric(k); setQ(''); setOnly('all');
+    setMetric(k); setQ('');
     const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     requestAnimationFrame(() => detail.current && detail.current.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'nearest' }));
   };
-  return (
+  const top = useRef(null);
+  const [startOnly, setStartOnly] = useState('all');
+  const idle = live.filter(r => idleDays(r, todayStr) >= IDLE_LIMIT);
+  const openPage = (p, filter = 'all') => { setStartOnly(filter); setPage(p); requestAnimationFrame(() => top.current?.scrollIntoView({ block: 'start' })); };
+  const overlays = (
     <>
+      {code && <CodeModal code={code} w={w} onClose={() => setCode(null)} onCount={c => { setCode(null); setCount(c); }} onEntry={(k, st) => { setCode(null); addEntry(k, st); }} />}
+      {entry && <EntryModal w={w} what={entry.what} start={entry.start} onClose={() => setEntry(null)} />}
+      {cats && <CategoryModal used={new Set(BRANDS.flatMap(b => all.of(b).rows.map(r => r.product)))} onClose={() => setCats(false)} />}
+      {count !== null && <CountModal key={count} w={w} initialCode={count} onClose={() => setCount(null)} />}
+    </>
+  );
+  if (page !== undefined) {
+    return (
+      <div ref={top} className="w-anchor">
+        <CategoryPage w={w} metric={metric} groups={groups} product={page} startOnly={startOnly} onOpen={p => openPage(p)} onBack={() => openPage(undefined)} onCode={setCode} onEdit={setCount} onEntry={addEntry}>
+          {metric !== 'stock' && <MoveTable w={w} title={`${m.label} — every entry`} moves={entries.filter(x => page === null || x.product === page)} />}
+        </CategoryPage>
+        {overlays}
+      </div>
+    );
+  }
+  return (
+    <div ref={top} className="w-anchor">
       {w.pending.length > 0 && <button type="button" className="w-waiting" onClick={() => go('receive')}><Truck size={18} /><span><b>{w.pending.length} {w.pending.length === 1 ? 'delivery' : 'deliveries'}</b> from the factory waiting — {pcs(w.pending.reduce((a, x) => a + num(x.qty), 0))}</span><em>Receive <ArrowRight size={15} /></em></button>}
-      {due > 0 && <button type="button" className="w-waiting make" onClick={() => go('requisition')}><FileText size={18} /><span><b>{pcs(due)}</b> are ordered but not in stock{toMake > 0 ? <> — <b>{pcs(toMake)}</b> not on a requisition yet</> : ', all on a requisition'}</span><em>Requisition <ArrowRight size={15} /></em></button>}
+      {idle.length > 0 && <button type="button" className="w-waiting idle" onClick={() => { pick('stock'); openPage(null, 'idle'); }}><AlertTriangle size={20} /><span><b>{codesText(idle.length)}</b> ({pcs(idle.reduce((a, r) => a + r.stock, 0))}) in stock with no sale for {IDLE_LIMIT} days or more</span><em>See them <ArrowRight size={15} /></em></button>}
+      {due > seenDue && <button type="button" className="w-waiting make" onClick={() => { onSeen(due); go('requisition'); }}><FileText size={18} /><span><b>{pcs(due)}</b> are ordered but not in stock{toMake > 0 ? <> — <b>{pcs(toMake)}</b> not on a requisition yet</> : ', all on a requisition'}</span><em>Requisition <ArrowRight size={15} /></em></button>}
 
       <div className={`w-hero ${BRAND_LOOK[w.brand].cls}`}>
         <div className="w-hero-main">
@@ -1365,7 +1456,6 @@ function StockBoard({ w, all, go }) {
               <React.Fragment key={l}>{i === 1 ? <i className="w-plus">+</i> : i > 1 && <i className="w-wire" style={{ animationDelay: `${i * -0.4}s` }} />}<div><span className="w-node"><Icon size={18} /></span><b>{fmtNum(v)}</b><small>{l}</small></div></React.Fragment>
             ))}
           </div>
-          <div className="w-split">{sizeTotals.map(([k, v]) => <div key={k}><small>{sizeLabel(k)}</small><b>{fmtNum(v)}</b></div>)}</div>
         </div>
       </div>
 
@@ -1377,17 +1467,15 @@ function StockBoard({ w, all, go }) {
         </button>
       ))}</div>
 
-      {metric === 'stock' && live.length > 0 && <div className="w-over"><InOutChart w={w} /><LowList w={w} rows={live} onCode={setCode} /></div>}
 
       <div ref={detail} className="w-detail" key={metric}>
         <Card>
-          <SectionHead icon={m.icon} title={m.label} sub={metric === 'stock' ? `Click a category to drop down its codes • yellow = ${w.low} or fewer • red = finished` : `${m.about} • ${pcs(sum(metric))}`} right={
+          <SectionHead icon={m.icon} title={m.label} sub={metric === 'stock' ? 'Click a category to open its full list of codes and sizes' : `${m.about} • ${pcs(sum(metric))}`} right={
             <div className="toolbar">
               <button type="button" className="btn btn-primary" onClick={() => addEntry(metric === 'stock' ? 'received' : metric)}><Plus size={15} /> {ENTRY[metric === 'stock' ? 'received' : metric][0]}</button>
               {metric === 'stock' && <button type="button" className="btn btn-ghost" onClick={() => setCats(true)}><Plus size={15} /> Category</button>}
-              <div className="search-box"><Search size={15} /><input className="input" placeholder="Code or category…" value={q} onChange={e => setQ(e.target.value)} /></div>
+              <div className="search-box"><Search size={15} /><input className="input" placeholder="Search a code…" value={q} onChange={e => setQ(e.target.value)} /></div>
               {metric === 'stock' && <>
-                <select className="input" style={{ width: 130 }} value={only} onChange={e => setOnly(e.target.value)} aria-label="Filter"><option value="all">All codes</option><option value="low">Low stock</option><option value="out">Finished</option></select>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCount('')}><Pencil size={14} /> Edit stock</button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                   const v = window.prompt('Sizes, separated by commas:', w.baseSizes.join(', '));
@@ -1407,20 +1495,15 @@ function StockBoard({ w, all, go }) {
               }}><Download size={14} /> CSV</button>
             </div>} />
           {['shop', 'office', 'other', 'sold'].includes(metric) && places.length > 0 && <div className="w-places">{places.map(([k, v]) => <span key={k}>{k}<b>{fmtNum(v)}</b></span>)}</div>}
-          <ProductList w={w} metric={metric} groups={groups} search={s} onCode={setCode} onEntry={addEntry} onEdit={setCount} />
-          {metric === 'stock' && !s && only === 'all' && <div className="w-empties">
-            {empty.length > 0 && <span className="w-muted">Categories with no stock yet — click one to add</span>}
-            <div>{empty.map(c => <button key={c} type="button" onClick={() => addEntry('received', { product: c })}><b>{en(c)}</b><Plus size={15} /></button>)}<button type="button" className="new" onClick={() => setCats(true)}><b>New category</b><Plus size={15} /></button></div>
-          </div>}
+          {s ? <CodeTable key={s} w={w} metric={metric} codes={found} showCategory onCode={setCode} onEdit={setCount} />
+            : <CategoryCards metric={metric} groups={groups} empty={metric === 'stock' ? empty : []} onOpen={openPage} onAdd={st => addEntry('received', st)} onNew={metric === 'stock' ? () => setCats(true) : null} />}
         </Card>
         {metric !== 'stock' && entries.length > 0 && <MoveTable w={w} title={`${m.label} — every entry`} moves={entries} />}
         {metric === 'received' && <StockReconcile w={w} />}
       </div>
-      {code && <CodeModal code={code} w={w} onClose={() => setCode(null)} onCount={c => { setCode(null); setCount(c); }} onEntry={(k, st) => { setCode(null); addEntry(k, st); }} />}
-      {entry && <EntryModal w={w} what={entry.what} start={entry.start} onClose={() => setEntry(null)} />}
-      {cats && <CategoryModal used={new Set(BRANDS.flatMap(b => all.of(b).rows.map(r => r.product)))} onClose={() => setCats(false)} />}
-      {count !== null && <CountModal key={count} w={w} initialCode={count} onClose={() => setCount(null)} />}
-    </>
+      {metric === 'stock' && live.length > 0 && <div className="w-over"><InOutChart w={w} /><LowList w={w} rows={live} onCode={setCode} /><IdleList rows={live} today={todayStr} onCode={setCode} /></div>}
+      {overlays}
+    </div>
   );
 }
 
@@ -1461,27 +1544,36 @@ export function WarehouseDesk() {
   const [brand, setBrand] = useState(() => { try { const b = localStorage.getItem(BRAND_KEY); return BRANDS.includes(b) ? b : BRANDS[0]; } catch { return BRANDS[0]; } });
   const [tab, setTab] = useState('stock');
   const w = all.of(brand);
+  const due = w.rows.reduce((a, r) => a + r.due, 0);
+  // The red requisition notice goes away once it has been opened, and returns only when more has to be made
+  const seenKey = `swerp_req_seen_${BRAND_LOOK[brand].mark}`;
+  const [seen, setSeen] = useState({});
+  const seenDue = seen[seenKey] ?? (() => { try { return num(localStorage.getItem(seenKey)); } catch { return 0; } })();
+  const onSeen = (n) => { setSeen(x => ({ ...x, [seenKey]: n })); try { localStorage.setItem(seenKey, String(n)); } catch { /* private mode */ } };
+  useEffect(() => { if (w.rows.length && (tab === 'requisition' ? due !== seenDue : due < seenDue)) onSeen(due); }); // eslint-disable-line
   const choose = (b) => { setBrand(b); try { localStorage.setItem(BRAND_KEY, b); } catch { /* private mode */ } };
   return (
-    <div>
-      <PageHead icon={Warehouse} title="Warehouse" sub="Received goods add to stock, orders take them out, returns and cancelled orders put them back" />
+    <div className="w-desk">
+      <header className="w-title"><span><Warehouse size={26} /></span><h2>Warehouse</h2><p>Received goods add to stock, orders take them out, returns and cancelled orders put them back</p></header>
       <NoticeBoard />
       <AssignedInbox role="warehouse" />
       <BrandSwitch all={all} value={brand} onChange={choose} />
-      <MiniTabs value={tab} onChange={setTab} max={9} tabs={[
-        { id: 'stock', label: 'Dashboard', icon: Boxes },
-        { id: 'receive', label: 'Receive', icon: PackageCheck, count: w.pending.length },
-        { id: 'sale', label: 'Orders', icon: ShoppingCart },
-        { id: 'requisition', label: 'Requisition', icon: FileText, count: w.rows.filter(r => sumSizes(r.toMake)).length || undefined },
-        { id: 'return', label: 'Returns', icon: Undo2 },
-        { id: 'shop', label: 'To shops', icon: Store },
-        { id: 'office', label: 'Head office', icon: Building2, count: w.atOffice.length || undefined },
-        { id: 'other', label: 'Others', icon: Gift },
-        { id: 'history', label: 'History', icon: ClipboardList },
-      ]} />
+      <nav className="w-tabs" aria-label="Warehouse sections">{[
+        { id: 'stock', color: '#0F766E', label: 'Dashboard', icon: Boxes },
+        { id: 'receive', color: '#15803D', label: 'Receive', icon: PackageCheck, count: w.pending.length },
+        { id: 'sale', color: '#1D4ED8', label: 'Orders', icon: ShoppingCart },
+        { id: 'requisition', color: '#C8141C', label: 'Requisition', icon: FileText, count: w.rows.filter(r => sumSizes(r.toMake)).length || undefined },
+        { id: 'return', color: '#6D28D9', label: 'Returns', icon: Undo2 },
+        { id: 'shop', color: '#B45309', label: 'To shops', icon: Store },
+        { id: 'office', color: '#BE185D', label: 'Head office', icon: Building2, count: w.atOffice.length || undefined },
+        { id: 'other', color: '#475569', label: 'Others', icon: Gift },
+        { id: 'history', color: '#0F2547', label: 'History', icon: ClipboardList },
+      ].map(t => (
+        <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} className={tab === t.id ? 'on' : ''} style={{ '--k': t.color }} onClick={() => setTab(t.id)}><t.icon size={19} /><span>{t.label}</span>{t.count ? <em>{t.count}</em> : null}</button>
+      ))}</nav>
       {/* keyed by brand: a half-typed entry must never be saved to the other brand */}
       <div key={`${brand}-${tab}`} className="w-page">
-        {tab === 'stock' && <StockBoard w={w} all={all} go={setTab} />}
+        {tab === 'stock' && <StockBoard w={w} all={all} go={setTab} seenDue={seenDue} onSeen={onSeen} />}
         {tab === 'receive' && (
           <>
             <TabTotals w={w} types={['receive']} extra={['Waiting to receive', w.pending.reduce((a, x) => a + num(x.qty), 0)]} />
@@ -1508,25 +1600,48 @@ export const STOCK_CSS = `
   @keyframes w-nudge { 50% { transform: translateX(4px); } }
   .w-page { animation: w-rise .35s var(--ease) backwards; }
   .w-detail { animation: w-rise .35s var(--ease) backwards; scroll-margin: 90px; }
-  .w-brands { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
-  .w-brand { --b: #1D4ED8; display: flex; align-items: center; gap: 14px; text-align: left; font-family: inherit; cursor: pointer; background: #fff; border: 2px solid var(--border); border-radius: 18px; padding: 14px 18px; color: var(--text-strong); transition: border-color .2s, box-shadow .2s, transform .2s var(--ease); }
-  .w-brand.sr, .w-pick .sr { --b: #9F1239; }
-  .w-brand:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--b) 45%, #fff); }
-  .w-brand.on { border-color: var(--b); box-shadow: 0 14px 30px -18px var(--b); background: color-mix(in srgb, var(--b) 5%, #fff); }
-  .w-mark { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; font-weight: 800; font-family: var(--font-num); font-size: 15px; color: var(--b); background: color-mix(in srgb, var(--b) 12%, #fff); transition: background .2s, color .2s; }
-  .on > .w-mark { background: var(--b); color: #fff; }
-  .w-brand-name { flex: 1; min-width: 0; font-size: 17px; font-weight: 800; }
-  .w-brand-name small { display: block; font-size: 12.5px; font-weight: 500; color: var(--muted); }
-  .w-brand-qty { font-family: var(--font-num); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .w-brand-qty small { font-size: 12px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+  .w-title { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 26px 20px 24px; margin-bottom: 18px; border-radius: 22px 60px; corner-shape: round bevel; background: linear-gradient(180deg, #fff, #F4F6FA); border: 1px solid var(--border); box-shadow: var(--shadow); }
+  .w-title span { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 16px; background: #0F2547; color: #fff; } .w-title h2 { margin: 12px 0 4px; font-size: 34px; line-height: 1.15; font-weight: 800; letter-spacing: -.02em; color: var(--text-strong); } .w-title p { margin: 0; font-size: 14px; color: var(--muted); }
+  .w-brands { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
+  .w-brand { --b: #C8141C; position: relative; display: flex; align-items: center; gap: 16px; text-align: left; font-family: inherit; cursor: pointer; color: #fff; border: 0; border-radius: 18px 44px; corner-shape: round bevel; padding: 20px 26px 20px 22px; background: linear-gradient(132deg, transparent 62%, rgba(255,255,255,.12) 62% 78%, transparent 78%), linear-gradient(120deg, #DC1A22, #A90D14); box-shadow: 0 16px 30px -20px #A90D14; transition: transform .25s var(--ease), box-shadow .25s; }
+  .w-brand.sr { --b: #4B515B; background: linear-gradient(132deg, transparent 62%, rgba(255,255,255,.12) 62% 78%, transparent 78%), linear-gradient(120deg, #2E333B, #6B727D); box-shadow: 0 16px 30px -20px #2E333B; }
+  .w-brand:hover { transform: translateY(-2px); } .w-brand.on { box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--b), 0 22px 36px -18px var(--b); }
+  .w-mark { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 14px; background: #fff; color: #2E333B; font-weight: 800; font-family: var(--font-num); font-size: 18px; } .w-mark img { width: 78%; display: block; }
+  .w-brand-name { flex: 1; min-width: 0; font-size: 20px; font-weight: 800; } .w-brand-name small { display: block; font-size: 13px; font-weight: 500; color: #fff; }
+  .w-brand-qty { font-family: var(--font-num); font-size: 32px; font-weight: 800; font-variant-numeric: tabular-nums; } .w-brand-qty small { font-size: 13px; font-weight: 600; margin-left: 5px; }
+  .w-tabs { display: flex; gap: 8px; padding: 8px; margin-bottom: 18px; border-radius: 20px; background: #E6EAF1; overflow-x: auto; scrollbar-width: thin; }
+  .w-tabs button { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 12px; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; border: 0; border-radius: 12px 24px; corner-shape: round bevel; background: transparent; color: #334155; transition: background .2s, color .2s, box-shadow .2s; }
+  .w-tabs button svg { color: var(--k); flex: none; } .w-tabs button:hover { background: #fff; } .w-tabs button.on { background: var(--k); color: #fff; box-shadow: 0 14px 24px -14px var(--k); } .w-tabs button.on svg { color: #fff; }
+  .w-tabs em { font-style: normal; font-size: 12.5px; font-family: var(--font-num); min-width: 22px; padding: 2px 7px; border-radius: 20px; background: var(--k); color: #fff; } .w-tabs button.on em { background: #fff; color: var(--k); }
+  .w-hero.sr { --soft: #D5D9DF; background: linear-gradient(125deg, #23272D 0%, #3C424B 65%, #7A828E 135%); }
+  .w-waiting.make { color: #fff; border: 0; padding: 18px 26px 18px 20px; font-size: 16px; border-radius: 16px 38px; corner-shape: round bevel; background: linear-gradient(132deg, transparent 66%, rgba(255,255,255,.13) 66% 82%, transparent 82%), linear-gradient(120deg, #DC1A22, #B00F16); box-shadow: 0 18px 30px -20px #B00F16; }
+  .w-cards { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
+  .w-card { position: relative; display: grid; justify-items: start; text-align: left; font: inherit; cursor: pointer; padding: 16px 16px 15px; border: 0; border-radius: 16px 34px; corner-shape: round bevel; color: #fff; background: linear-gradient(132deg, transparent 58%, rgba(255,255,255,.11) 58% 76%, transparent 76%), linear-gradient(150deg, var(--k), color-mix(in srgb, var(--k) 74%, #000)); box-shadow: 0 16px 26px -20px var(--k); animation: w-rise .45s var(--ease) backwards; transition: transform .25s var(--ease), box-shadow .25s; }
+  .w-card:hover { transform: translateY(-3px); } .w-card.on { transform: translateY(-5px); box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--k), 0 26px 38px -16px var(--k); }
+  .w-card-ic { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: rgba(255,255,255,.2); } .w-card.on .w-card-ic { background: #fff; color: var(--k); }
+  .w-card-l { font-size: 14.5px; font-weight: 700; margin-top: 12px; } .w-card b { font-family: var(--font-num); font-size: 30px; line-height: 1.15; font-variant-numeric: tabular-nums; } .w-card > small { font-size: 12.5px; color: #fff; }
+  .w-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+  .w-cat { position: relative; display: flex; flex-direction: column; text-align: left; font: inherit; cursor: pointer; min-height: 176px; padding: 16px 18px; border: 1.5px solid color-mix(in srgb, var(--k) 24%, #fff); border-radius: 16px 34px; corner-shape: round bevel; background: linear-gradient(160deg, #fff 40%, color-mix(in srgb, var(--k) 9%, #fff)); color: var(--text-strong); animation: w-rise .4s var(--ease) backwards; transition: transform .25s var(--ease), box-shadow .25s, border-color .2s; }
+  .w-cat:hover { transform: translateY(-4px); border-color: var(--k); box-shadow: 0 22px 34px -24px var(--k); } .w-cat-top { display: flex; justify-content: space-between; align-items: center; } .w-cat-ic { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--k); color: #fff; } .w-cat-go { color: var(--k); transition: transform .2s; } .w-cat:hover .w-cat-go { transform: translateX(4px); }
+  .w-cat-name { margin-top: 12px; font-size: 16.5px; font-weight: 800; } .w-cat b { font-family: var(--font-num); font-size: 27px; line-height: 1.2; font-variant-numeric: tabular-nums; } .w-cat small { font-size: 12.5px; font-weight: 500; color: var(--muted); } .w-cat-foot { height: 6px; margin: 8px 0 6px; border-radius: 6px; background: color-mix(in srgb, var(--k) 14%, #fff); overflow: hidden; } .w-cat-foot i { display: block; height: 100%; border-radius: 6px; background: var(--k); transition: width .7s var(--ease); }
+  .w-cat.all { border: 0; color: #fff; background: linear-gradient(132deg, transparent 58%, rgba(255,255,255,.11) 58% 76%, transparent 76%), linear-gradient(150deg, var(--k), color-mix(in srgb, var(--k) 72%, #000)); } .w-cat.all small, .w-cat.all .w-cat-go { color: #fff; } .w-cat.all .w-cat-ic { background: rgba(255,255,255,.22); } .w-cat.all .w-cat-foot { background: rgba(255,255,255,.25); } .w-cat.all .w-cat-foot i { background: #fff; }
+  .w-cat.none { background: #F8FAFC; border-color: var(--border); } .w-cat.none .w-cat-ic { background: #CBD3DE; color: #334155; } .w-cat.none b { color: #64748B; } .w-cat.new { align-items: center; justify-content: center; border-style: dashed; background: transparent; color: var(--k); }
+  .w-anchor { scroll-margin-top: 90px; } .w-desk:has(.w-catpage) > :is(.w-title, .w-brands, .w-tabs) { display: none; }
+  .w-catpage { animation: w-rise .35s var(--ease) backwards; } .w-catpage-head { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding: 20px 26px 20px 20px; margin-bottom: 14px; border-radius: 18px 48px; corner-shape: round bevel; color: #fff; background: linear-gradient(132deg, transparent 66%, rgba(255,255,255,.11) 66% 80%, transparent 80%), linear-gradient(120deg, var(--k), color-mix(in srgb, var(--k) 70%, #000)); } .w-catpage-head > div { flex: 1; } .w-catpage-head h2 { margin: 0; font-size: 28px; line-height: 1.2; color: #fff; } .w-catpage-head > div span { font-size: 13.5px; } .w-catpage-head > b { font-family: var(--font-num); font-size: 34px; } .w-catpage-head > b small { font-size: 14px; font-weight: 600; }
+  .w-back { display: flex; align-items: center; gap: 8px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; padding: 11px 18px 11px 14px; border: 0; border-radius: 12px; background: #fff; color: var(--k); } .w-catnav { margin-bottom: 14px; } .w-catnav .x-chip.on { background: var(--k); border-color: var(--k); color: #fff; } .w-catbar { margin-bottom: 14px; } .w-catbar .search-box { flex: 1; min-width: 200px; } .w-catbar .search-box .input { width: 100%; }
+  .w-full { max-height: 72vh; overflow: auto; } .w-full .erp-table th, .w-full .erp-table td { padding-left: 9px; padding-right: 9px; } .w-full .erp-table tr > :first-child { padding-left: 14px; } .w-full thead th { position: sticky; top: 0; z-index: 2; background: #F8FAFC; } .w-full tfoot td { position: sticky; bottom: 0; z-index: 2; background: #E9EEF5 !important; font-weight: 800; } .w-more { width: 100%; justify-content: center; margin-top: 10px; }
+  .w-idle-tag { color: #A11919 !important; } .w-idle { border-color: #F0B4B4 !important; } .w-auto { display: flex; align-items: center; height: 42px; padding: 0 14px; border-radius: 10px; background: #EAF7EE; color: #14602F; font-weight: 800; font-size: 16px; font-family: var(--font-num); min-width: 110px; }
+  .w-catrow td { background: #0F2547 !important; color: #fff !important; font-weight: 800; font-size: 14.5px; } .w-catrow span { float: right; font-family: var(--font-num); }
+  .w-over { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 18px 0; align-items: stretch; animation: w-rise .45s var(--ease) backwards; } .w-over > .card { margin: 0; }
+  .w-brand:focus-visible, .w-card:focus-visible, .w-cat:focus-visible, .w-tabs button:focus-visible, .w-back:focus-visible { outline: 3px solid #0F2547; outline-offset: 3px; } .w-tabs button:focus-visible { outline-offset: -3px; }
   .w-pick { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-  .w-pick button { --b: #1D4ED8; display: flex; align-items: center; gap: 10px; font: inherit; font-weight: 700; cursor: pointer; padding: 8px 16px 8px 8px; border-radius: 14px; border: 2px solid var(--border); background: #fff; color: var(--text-strong); }
+  .w-pick button { --b: #C8141C; display: flex; align-items: center; gap: 10px; font: inherit; font-weight: 700; cursor: pointer; padding: 8px 16px 8px 8px; border-radius: 14px; border: 2px solid var(--border); background: #fff; color: var(--text-strong); }
+  .w-pick button.sr { --b: #4B515B; } .w-pick .w-mark { border: 1px solid var(--border); }
   .w-pick button.on { border-color: var(--b); background: color-mix(in srgb, var(--b) 5%, #fff); }
   .w-pick .w-mark { width: 34px; height: 34px; border-radius: 10px; font-size: 13px; }
   .w-waiting { width: 100%; display: flex; align-items: center; gap: 12px; font: inherit; font-size: 14px; text-align: left; cursor: pointer; background: #FFF8E6; border: 1px solid #F6D68B; color: #7A4A06; border-radius: 14px; padding: 12px 16px; margin-bottom: 14px; }
   .w-waiting span { flex: 1; } .w-waiting em { font-style: normal; font-weight: 700; display: flex; align-items: center; gap: 6px; } .w-waiting em svg { animation: w-nudge 1.4s ease-in-out infinite; }
   .w-hero { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(0, 1.7fr); gap: 32px; align-items: center; margin-bottom: 16px; padding: 24px 28px; border-radius: 20px; color: #fff; --soft: #BFD0EA; background: linear-gradient(125deg, #0A1830 0%, #13305E 65%, #1D4ED8 135%); box-shadow: 0 24px 48px -28px rgba(10,24,48,.8); }
-  .w-hero.sr { --soft: #F3C6D2; background: linear-gradient(125deg, #2B0714 0%, #5E1029 65%, #BE123C 135%); }
   .w-hero-main > span { font-size: 13.5px; color: var(--soft); }
   .w-hero-main > b { display: block; font-family: var(--font-num); font-size: 48px; line-height: 1.15; font-weight: 800; font-variant-numeric: tabular-nums; }
   .w-hero-main b small { font-size: 16px; font-weight: 600; color: var(--soft); }
@@ -1537,13 +1652,8 @@ export const STOCK_CSS = `
   .w-node { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28); margin-bottom: 6px; }
   .w-pipe b { font-family: var(--font-num); font-size: 18px; font-variant-numeric: tabular-nums; } .w-pipe small { font-size: 12px; color: var(--soft); }
   .w-wire { flex: 1; min-width: 12px; height: 3px; margin-top: 20px; border-radius: 3px; background: repeating-linear-gradient(90deg, #4ADE80 0 9px, transparent 9px 18px); background-size: 18px 3px; animation: w-flow .9s linear infinite; }
-  .w-split { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-  .w-split > div { flex: 1; min-width: 72px; padding: 8px 12px; border-radius: 12px; background: rgba(255,255,255,.1); display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .w-split small { font-size: 12.5px; font-weight: 700; color: var(--soft); white-space: nowrap; } .w-split b { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
   .w-cards-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 2px 12px; font-size: 13px; color: var(--muted); }
   .w-chips { display: flex; gap: 8px; flex-wrap: wrap; }
-  .w-cards { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
-  .w-over { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: 16px; margin-bottom: 18px; align-items: stretch; animation: w-rise .45s var(--ease) backwards; } .w-over > .card { margin: 0; }
   .w-legend { display: flex; gap: 16px; font-size: 13px; color: var(--text); } .w-legend span { display: flex; align-items: center; gap: 6px; } .w-legend i, .w-day em i { width: 10px; height: 10px; border-radius: 3px; }
   .w-legend .in, .w-plot .in { background: #1D4ED8; } .w-legend .out, .w-plot .out { background: #E07A1F; }
   .w-chart { display: grid; grid-template-columns: auto 1fr; gap: 10px; margin-top: 6px; }
@@ -1563,46 +1673,21 @@ export const STOCK_CSS = `
   .w-office-why { margin: 8px 0 12px; font-size: 13.5px; } .w-office-why b { color: var(--text-strong); } .w-office-why span { display: block; color: var(--muted); } .w-office-back { margin-top: 14px; }
   .w-rowacts { white-space: nowrap; text-align: right; } .w-rowacts button + button { margin-left: 6px; }
   .w-plus { flex: 1; text-align: center; font-style: normal; font-weight: 800; font-size: 20px; line-height: 42px; color: var(--soft); min-width: 12px; }
-  .w-card { display: grid; grid-template-columns: 1fr; justify-items: start; text-align: left; font: inherit; cursor: pointer; padding: 14px 16px; border-radius: 16px; border: 2px solid var(--border); background: #fff; color: var(--text-strong); animation: w-rise .45s var(--ease) backwards; transition: border-color .2s, box-shadow .2s, transform .2s var(--ease); }
-  .w-card:hover { transform: translateY(-3px); box-shadow: 0 16px 28px -20px var(--k); }
-  .w-card.on { border-color: var(--k); background: color-mix(in srgb, var(--k) 5%, #fff); }
-  .w-card-ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--k); background: color-mix(in srgb, var(--k) 12%, #fff); transition: background .2s, color .2s; }
-  .w-card.on .w-card-ic { background: var(--k); color: #fff; }
-  .w-card-l { font-size: 13.5px; font-weight: 700; margin-top: 10px; }
-  .w-card b { margin-top: 2px; font-family: var(--font-num); font-size: 27px; line-height: 1.1; font-variant-numeric: tabular-nums; }
-  .w-card > small { font-size: 12px; color: var(--muted); }
   .w-places { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   .w-places span { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 10px; background: #F1F5F9; color: var(--text); } .w-places b { margin-left: 8px; font-family: var(--font-num); color: var(--text-strong); }
-  .w-prods { display: flex; flex-direction: column; gap: 10px; }
-  .w-prod { border: 1px solid var(--border); border-radius: 14px; background: #fff; overflow: hidden; animation: w-rise .4s var(--ease) backwards; transition: border-color .2s, box-shadow .2s; }
-  .w-prod:hover, .w-prod.open { border-color: #B9CDF5; } .w-prod.open { box-shadow: 0 14px 28px -24px rgba(15,37,71,.6); }
-  .w-prod-head { width: 100%; display: grid; grid-template-columns: minmax(120px, 190px) 1fr 44px minmax(96px, auto) 20px; align-items: center; gap: 16px; font: inherit; text-align: left; cursor: pointer; border: 0; background: transparent; padding: 14px 18px; color: var(--text-strong); }
-  .w-prod-name { font-size: 15.5px; font-weight: 800; } .w-prod-name small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
-  .w-prod-bar { height: 9px; border-radius: 9px; background: #EEF2F7; overflow: hidden; } .w-prod-bar i { display: block; height: 100%; border-radius: 9px; background: var(--primary); transition: width .7s var(--ease); }
-  .w-prod-share { font-size: 12.5px; text-align: right; color: var(--muted); font-family: var(--font-num); }
-  .w-prod-head b { text-align: right; font-size: 19px; font-family: var(--font-num); font-variant-numeric: tabular-nums; } .w-prod-head b small { font-size: 12px; font-weight: 600; color: var(--muted); }
-  .w-chev { color: var(--muted); transition: transform .25s var(--ease); } .w-prod.open .w-chev { transform: rotate(180deg); }
-  .w-drop { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .32s var(--ease); } .w-prod.open .w-drop { grid-template-rows: 1fr; }
-  .w-drop-in { min-height: 0; overflow: hidden; } .w-drop-in > .table-wrap { margin: 0 14px 14px; max-height: 460px; overflow: auto; }
-  .w-addin { margin: 0 14px 14px; }
-  .w-empties { margin-top: 18px; } .w-empties > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
-  .w-empties button { display: flex; justify-content: space-between; align-items: center; font: inherit; font-size: 14px; cursor: pointer; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-sunken); color: var(--text-strong); transition: border-color .2s, background .2s; }
-  .w-empties button svg { color: var(--primary); } .w-empties button:hover { border-color: var(--primary); background: #fff; } .w-empties button.new { border-style: dashed; border-color: #93B4F8; color: var(--primary); background: transparent; }
+  .w-chev { color: var(--muted); transition: transform .25s var(--ease); }
   .w-price s, .w-old { color: var(--muted); text-decoration: line-through; } .w-now, .w-price b { font-weight: 800; color: var(--text-strong); font-family: var(--font-num); } .w-worth { font-size: 14px; color: var(--muted); } .w-worth b { color: var(--text-strong); font-size: 17px; }
   .w-code-price { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 12px; } .w-code-price > div { display: flex; gap: 22px; font-size: 13.5px; color: var(--muted); } .w-code-price b { font-size: 16px; color: var(--text-strong); font-family: var(--font-num); }
   .w-label-top { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 16px; } .w-label-top > div { flex: 1; min-width: 220px; } .w-label-view { border: 1px solid var(--border-strong); border-radius: 6px; background: #fff; }
   .w-size.soft { border-color: #E3A73B; background: #FFFBEB; } .w-size.soft small { color: #8A4B08; font-weight: 700; } .w-due { display: block; font-size: 12px; color: var(--red); white-space: nowrap; } .w-red { color: var(--red); }
-  .w-waiting.make { background: #FFF1F2; border-color: #F5B5BE; color: #8F1230; }
   .w-make { width: 62px; height: 38px; text-align: center; font: inherit; font-size: 15px; font-weight: 800; font-family: var(--font-num); border: 1px solid #D9E1EB; border-radius: 9px; background: #fff; color: var(--text-strong); } .w-make.on { border-color: #86B0FB; background: #F5F9FF; } .w-make:focus { outline: 3px solid rgba(59,130,246,.35); }
   .w-reqs { display: flex; flex-direction: column; gap: 10px; } .w-req { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; } .w-req > .table-wrap { margin: 0 14px 14px; }
   .w-req-head { display: flex; align-items: center; gap: 12px; padding-right: 14px; } .w-req-head > button { flex: 1; min-width: 0; display: grid; grid-template-columns: 90px 130px 1fr auto 20px; gap: 16px; align-items: center; font: inherit; text-align: left; cursor: pointer; border: 0; background: transparent; padding: 13px 16px; color: var(--text); } .w-req-head > button:focus-visible { outline: 3px solid rgba(59,130,246,.5); outline-offset: -3px; }
   .w-req-head > button > b { font-size: 16px; font-family: var(--font-num); color: var(--text-strong); } .w-req-head small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); } .w-req-head strong { text-align: right; font-family: var(--font-num); color: var(--text-strong); } .w-chev.up { transform: rotate(180deg); }
   .w-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 12px; }
   .w-acts button { display: flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; padding: 11px 10px; border-radius: 12px; border: 1px solid #C9D8F6; background: #F5F9FF; color: var(--primary); } .w-acts button:hover { background: #E8F0FF; }
-  .w-empties button:focus-visible, .w-acts button:focus-visible { outline: 3px solid rgba(59,130,246,.5); outline-offset: 2px; }
   .w-catlist { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-height: 380px; overflow-y: auto; } .w-catlist > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 46px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; }
   .w-none { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 34px 16px; text-align: center; color: var(--muted); font-size: 13.5px; } .w-none b { color: var(--text-strong); font-size: 15px; margin-top: 6px; }
-  .w-brand:focus-visible, .w-card:focus-visible, .w-prod-head:focus-visible, .w-waiting:focus-visible, .w-pick button:focus-visible { outline: 3px solid rgba(59,130,246,.5); outline-offset: 2px; } .w-prod-head:focus-visible { outline-offset: -3px; }
   .w-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .w-inline:not(.w-line) { margin-bottom: 2px; }
   .w-muted { font-size: 12.5px; color: var(--muted); }
   .w-codecell { font-weight: 800; color: var(--text-strong) !important; font-family: var(--font-num); white-space: nowrap; }
@@ -1620,7 +1705,7 @@ export const STOCK_CSS = `
   .w-left span { width: 40px; text-align: right; font-size: 12.5px; font-weight: 700; font-family: var(--font-num); }
   .w-line, .w-recv { border: 1px solid var(--border); background: var(--surface-sunken); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
   .w-recv { background: #FFFCF3; border-color: #F6D68B; }
-  .w-line-top { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; } .w-line-top .field { width: 200px; }
+  .w-line-top { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; } .w-line-top .field { flex: 1 1 150px; max-width: 200px; }
   .w-line-info { flex: 1; min-width: 160px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; min-height: 40px; color: var(--muted); } .w-line-info b { color: var(--text-strong); font-family: var(--font-num); }
   .w-code { font-weight: 800; font-family: var(--font-num); }
   .w-code-big { font-size: 19px; font-family: var(--font-num); color: var(--text-strong); margin-right: 4px; }
@@ -1648,12 +1733,12 @@ export const STOCK_CSS = `
   @media (max-width: 1320px) { .w-cards { grid-template-columns: repeat(4, 1fr); } }
   @media (max-width: 1180px) { .w-over { grid-template-columns: minmax(0, 1fr); } .w-hero { grid-template-columns: 1fr; gap: 22px; } }
   @media (max-width: 700px) {
-    .w-brands { gap: 8px; } .w-brand { flex-wrap: wrap; gap: 8px; padding: 12px; } .w-brand .w-mark { width: 34px; height: 34px; } .w-brand-name { font-size: 14.5px; flex-basis: 60%; } .w-brand-name small { font-size: 12px; } .w-brand-qty { width: 100%; font-size: 20px; }
+    .w-brands { gap: 10px; } .w-brand { flex-wrap: wrap; gap: 10px; padding: 14px; border-radius: 14px 26px; } .w-brand .w-mark { width: 38px; height: 38px; } .w-brand-name { font-size: 15.5px; flex-basis: 55%; } .w-brand-name small { font-size: 12px; } .w-brand-qty { width: 100%; font-size: 24px; } .w-title h2 { font-size: 27px; } .w-cats { grid-template-columns: 1fr 1fr; gap: 10px; } .w-cat { min-height: 150px; padding: 14px; } .w-catpage-head { gap: 12px; padding: 16px; } .w-catpage-head > b { width: 100%; }
     .w-cards { grid-template-columns: 1fr 1fr; } .w-hero { padding: 18px; } .w-hero-main > b { font-size: 40px; } .w-pipe > div { width: 64px; } .w-pipe b { font-size: 15px; }
     .w-day:nth-child(4n) small { visibility: hidden; }
     .w-req-head { flex-wrap: wrap; padding: 0 12px 12px 0; } .w-req-head > button { flex-basis: 100%; grid-template-columns: auto 1fr auto 20px; gap: 10px; } .w-req-head > button > .w-left { display: none; }
-    .w-prod-head { grid-template-columns: 1fr auto 20px; gap: 10px; padding: 12px 14px; } .w-prod-bar, .w-prod-share { display: none; } .w-drop-in > .table-wrap { margin: 0 8px 8px; }
-    .w-size { width: calc(33.33% - 7px); } .w-line-top .field { width: 100%; } .w-foot .btn { width: 100%; }
+   
+    .w-size { width: calc(33.33% - 7px); } .w-line-top .field { flex-basis: 100%; max-width: none; } .w-foot .btn { width: 100%; }
   }
-  @media (prefers-reduced-motion: reduce) { .w-page, .w-detail, .w-over, .w-card, .w-prod, .w-wire, .w-waiting em svg { animation: none; } .w-brand, .w-card, .w-drop, .w-meter i, .w-prod-bar i, .w-day > span i { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .w-page, .w-detail, .w-over, .w-card, .w-brand, .w-card, }
 `;
