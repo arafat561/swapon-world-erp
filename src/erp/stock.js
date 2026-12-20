@@ -159,7 +159,7 @@ export function buildStock({ sends = [], recv = [], sales = [], cancels = [], re
     .sort((a, b) => a[1]._id - b[1]._id).forEach(([kind, r]) => {
       if (kind === 'requisition') {
         const lines = (r.lines || []).map((l) => ({ code: normCode(l.code), product: l.product, sizes: cleanSizes(l.sizes), left: cleanSizes(l.sizes) }));
-        reqs.push({ id: r._id, no: r.no, date: r.date, by: r.by, note: r.note, lines, qty: lines.reduce((a, l) => a + sumSizes(l.sizes), 0), received: 0 });
+        reqs.push({ id: r._id, _created: r._created, no: r.no, date: r.date, by: r.by, note: r.note, lines, qty: lines.reduce((a, l) => a + sumSizes(l.sizes), 0), received: 0 });
         lines.forEach((l) => get(l.code, l.product));
       } else if (simple[kind]) {
         const [rec, qtyKey, extra] = simple[kind](r);
@@ -365,8 +365,47 @@ export function findSizes(text, sizes, fallbackQty) {
   return out;
 }
 
+// The DokanAI order page copied as it is: every order starts with its number on a line of its own (SWS168971),
+// then come the customer, "1 x Mens Premium Bomber Jacket-26392J (S:L)", the totals, the status and the notes.
+const ORDER_ID = /^[A-Z]{2,4}\d{5,9}$/;
+const STATUS_WORD = /^((order )?complete[d]?|processing|pending( payment)?|on[ -]?hold|cancell?ed|returned|refunded|failed|trash|invoiced|shipped|shipping|delivered|partial(ly)? (delivered|returned)|ready to ship|confirmed|new|draft|packed|packaging)$/i;
+export function parseShopPage(text, codes, sizes) {
+  const lines = String(text || '').split(/[\n\r\t]+/).map((l) => l.replace(/\u00a0/g, ' ').replace(/^"|"$/g, '').trim()).filter(Boolean);
+  const starts = lines.flatMap((l, i) => (ORDER_ID.test(l) ? [i] : []));
+  const blocks = starts.map((s, k) => lines.slice(s, starts[k + 1])).filter((b) => b.some((l) => /^total\s*:/i.test(l)));
+  if (!blocks.length) return null;
+  return blocks.map((b) => {
+    const from = b.findIndex((l) => /^\d{1,4}\s*[x×]\s+\S/i.test(l));
+    const to = b.findIndex((l) => /^total\s*:/i.test(l));
+    const goods = from > 0 && to > from ? b.slice(from, to).join(' ').split(/(?=(?:^|\s)\d{1,4}\s*[x×]\s+[A-Z])/i).map((x) => x.trim()).filter(Boolean) : [];
+    const words = [...new Set(b.slice(Math.max(to, 0) + 1).filter((l) => STATUS_WORD.test(l)).map((l) => l.toLowerCase()))];
+    const status = words.length === 1 ? words[0] : '';
+    const o = { invoice: normInvoice(b[0]), items: [], raw: [goods.join(', ') || b.join('  ')], problem: '', skip: false, cancel: false, wait: false };
+    // The shop's name stands under the order number; orders of the other brand are left out
+    const shop = b.slice(0, from > 0 ? from : 4).join(' ');
+    o.brand = /stone\s*rose/i.test(shop) ? BRANDS[1] : /swapon/i.test(shop) ? BRANDS[0] : '';
+    o.alias = b.slice(1, from > 0 ? from : 6).find((l) => /^\d{4,7}$/.test(l)) || ''; // the website's own order number
+    if (CANCELLED.test(status)) o.cancel = true;
+    else if (RETURNED.test(status)) o.skip = true;
+    else if (status && !isFinal(status)) o.wait = true;
+    goods.forEach((g) => {
+      const f = findCode(g, codes);
+      const sz = f ? findSizes(f.rest.replace(/^\s*\d{1,4}\s*[X×]\s/, ' '), sizes, leadQty(g) || 1) : {};
+      if (!f) o.problem = 'No product code found'; else if (!sumSizes(sz)) o.problem = o.problem || 'No size found';
+      const same = f && o.items.find((y) => y.code === f.code);
+      if (same) Object.entries(sz).forEach(([s, v]) => { same.sizes[s] = (same.sizes[s] || 0) + v; });
+      else if (f) o.items.push({ code: f.code, sizes: sz, name: g });
+    });
+    if (!goods.length) o.problem = 'No product code found';
+    if (!status) o.problem = 'The status could not be read';
+    return o;
+  });
+}
+
 export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
   const codes = [...known].sort((a, b) => b.length - a.length);
+  const page = parseShopPage(text, codes, sizes);
+  if (page) return page;
   const rows = splitRows(text);
   if (!rows.length) return [];
   const map = {};
@@ -423,10 +462,13 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
 
 // Says, in order, what will happen to each imported order. Orders beyond the stock are taken too:
 // `make` is the part that has to be made.
-export function checkOrders(orders, { byCode, invoices }) {
+export function checkOrders(orders, { byCode, invoices, brand }) {
   const taken = [];
   const gap = (items) => shortages(byCode, items).reduce((a, x) => a + x.gap, 0);
-  return orders.map((o) => {
+  return orders.map((x) => {
+    // Already sent in by the website under its own number: the same order, not a new one
+    const o = x.alias && !invoices[x.invoice] && invoices[x.alias] ? { ...x, invoice: x.alias } : x;
+    if (o.brand && brand && o.brand !== brand) return { ...o, state: 'skip', why: `${o.brand} order — paste it on the ${o.brand} side` };
     const live = o.invoice && invoices[o.invoice] && !invoices[o.invoice].cancelled;
     if (o.cancel) return live ? { ...o, items: invoices[o.invoice].items, state: 'cancel', why: 'Cancelled — pieces go back to stock' } : { ...o, state: 'skip', why: 'Cancelled — was never deducted' };
     if (o.skip) return { ...o, state: 'skip', why: 'Returned — enter it in the Return tab' };

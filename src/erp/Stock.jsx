@@ -9,7 +9,7 @@ import {
   BRANDS, brandOf, NO_SIZE, DEFAULT_SIZES, GOOD, DAMAGED, toLatin, normCode, normInvoice, normSize, sumSizes, cleanSizes, sizeText, sortSizes,
   buildBrands, sellPrice, groupMoves, availOf, shortages, parseOrders, checkOrders, dayOrders, idleDays, guessCategory, CATEGORY_EN
 } from './stock.js';
-import { PAPERS, labelsPage, printPage, requisitionPage } from './labels.js';
+import { PAPERS, A4_LABELS, labelsPage, printPage, requisitionPage } from './labels.js';
 
 const SOURCES = ['Website', 'Facebook', 'WhatsApp', 'Phone Call', 'Daraz', 'Other'];
 const OFFICE_KINDS = ['Model shoot', 'Photo shoot', 'Video / Reels', 'Display', 'Meeting', 'Other'];
@@ -430,7 +430,7 @@ function SaleMany({ w }) {
         <label className="field"><span>Orders came from</span><select className="input" value={source} onChange={e => setSource(e.target.value)}>{SOURCES.map(s => <option key={s}>{s}</option>)}</select></label>
         <label className="btn btn-ghost w-file"><Upload size={15} /> Choose CSV file<input type="file" accept=".csv,.txt,.tsv,.xls,.xlsx" onChange={e => { readFile(e.target.files[0]); e.target.value = ''; }} /></label>
       </div>
-      <label className="field"><span>Copy the order rows from your shop software or Excel and paste them here. If there is a status column, only completed orders are deducted and cancelled ones go back.</span>
+      <label className="field"><span>On the DokanAI order page press Ctrl+A and Ctrl+C, then paste here. Only Completed orders are deducted, Processing and others change nothing, and cancelled ones go back. Rows from Excel work too.</span>
         <textarea className="input w-paste" rows={7} value={text} onChange={e => setText(e.target.value)} placeholder={'One order per line: invoice  code  size  pieces\n\n10452  26-392  M 2\n10453  26-392  L 1  XL 1\n10454  17526  XXL 1\n10449  cancelled'} /></label>
       {orders.length > 0 && (
         <>
@@ -647,20 +647,38 @@ function TakeOutTab({ w, kind }) {
 }
 
 // Price labels: how many of each size, on which paper, with a preview
-function LabelModal({ w, items, title, onClose }) {
+// Every size can be chosen, also when nothing is in stock. `fresh`: opened from a code, not from a delivery.
+const labelSizes = (row, w) => Object.fromEntries(sortSizes([...w.baseSizes, ...Object.keys(row.sizes).filter(s => s !== NO_SIZE || row.sizes[s].stock > 0)], w.baseSizes).map(s => [s, Math.max(0, num(row.sizes[s]?.stock))]));
+// Adds labels size by size until the A4 page is full
+const fillPage = (list, w) => {
+  const slots = list.flatMap((it, i) => sortSizes(Object.keys(it.count), w.baseSizes).map(s => [i, s]));
+  const used = slots.filter(([i, s]) => num(list[i].count[s]));
+  const turn = used.length ? used : slots.filter(([, s]) => s !== NO_SIZE).length ? slots.filter(([, s]) => s !== NO_SIZE) : slots;
+  const next = list.map(it => ({ ...it, count: { ...it.count } }));
+  const have = slots.reduce((a, [i, s]) => a + num(list[i].count[s]), 0);
+  const want = Math.max(1, Math.ceil(have / A4_LABELS)) * A4_LABELS;
+  for (let k = 0; k < want - have; k++) { const [i, s] = turn[k % turn.length]; next[i].count[s] = String(num(next[i].count[s]) + 1); }
+  return next;
+};
+function LabelModal({ w, items, title, fresh, onClose }) {
   const [paper, setPaper] = useState(() => { try { const p = localStorage.getItem('swerp_label_paper'); return PAPERS[p] ? p : '50x30'; } catch { return '50x30'; } });
-  const [list, setList] = useState(() => items.map(it => ({ ...it, count: Object.fromEntries(Object.entries(it.sizes).map(([k, v]) => [k, String(Math.max(0, v))])) })));
+  const stockList = () => items.map(it => ({ ...it, count: Object.fromEntries(Object.entries(it.sizes).map(([k, v]) => [k, v > 0 ? String(v) : ''])) }));
+  const onePage = () => fillPage(items.map(it => ({ ...it, count: Object.fromEntries(Object.keys(it.sizes).map(k => [k, ''])) })), w);
+  const [list, setList] = useState(() => (fresh && paper === 'a4' ? onePage() : stockList()));
   const label = (it, size) => { const r = w.byCode[it.code]; return { brand: w.brand, product: en(it.product), code: it.code, size: size === NO_SIZE ? '' : size, regular: num(r?.regular), discount: num(r?.discount) }; };
   const all = list.flatMap(it => sortSizes(Object.keys(it.count), w.baseSizes).flatMap(size => Array.from({ length: Math.min(2000, num(it.count[size])) }, () => label(it, size))));
   const noPrice = [...new Set(list.filter(it => !num(w.byCode[it.code]?.regular)).map(it => it.code))];
   const sample = all[0] || label(list[0], Object.keys(list[0].count)[0] || NO_SIZE);
   const p = PAPERS[paper];
-  const choose = (v) => { setPaper(v); try { localStorage.setItem('swerp_label_paper', v); } catch { /* private mode */ } };
+  const pages = Math.ceil(all.length / A4_LABELS);
+  const spare = paper === 'a4' ? pages * A4_LABELS - all.length : 0;
+  const choose = (v) => { setPaper(v); if (fresh && (v === 'a4') !== (paper === 'a4')) setList(v === 'a4' ? onePage() : stockList()); try { localStorage.setItem('swerp_label_paper', v); } catch { /* private mode */ } };
   return (
     <Modal wide title={title || 'Print labels'} sub="Each label shows the code, size, prices and a barcode" onClose={onClose}>
       <div className="w-label-top">
         <div>
           <label className="field"><span>Paper</span><select className="input" value={paper} onChange={e => choose(e.target.value)}>{Object.entries(PAPERS).map(([k, x]) => <option key={k} value={k}>{x.name}</option>)}</select></label>
+          {paper === 'a4' && <div className={`w-a4 ${all.length && !spare ? 'full' : ''}`}><span><b>{all.length ? `${pages} A4 ${pages === 1 ? 'page' : 'pages'}` : 'A4 page'}</b>{all.length ? (spare ? `, ${spare} of 30 places empty${pages > 1 ? ' on the last one' : ''}` : ', 30 labels on each') : ', 30 labels'}</span>{(spare > 0 || !all.length) && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setList(fillPage(list, w))}>Fill to 30</button>}{fresh && pages > 1 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setList(onePage())}>Only 1 page</button>}</div>}
           {noPrice.length > 0 && <div className="w-hint">No price yet for {noPrice.join(', ')}. The label will print without one. Set it with Edit on the dashboard.</div>}
         </div>
         <iframe className="w-label-view" title="Label preview" srcDoc={labelsPage([sample], paper === 'a4' ? '50x30' : paper)} style={{ width: `${paper === 'a4' ? 50 : p.w}mm`, height: '30mm' }} />
@@ -895,10 +913,20 @@ function HistoryTab({ w }) {
 // REQUISITION — what the factory has to make for orders that stock cannot cover
 // =========================================================================
 const sortedReq = (q, w) => ({ ...q, lines: q.lines.map(l => ({ ...l, product: w.byCode[l.code]?.product || l.product })).sort(w.byCategory) });
+// "20 Dec 2026, 7:39 PM", the moment it was made and printed
+const stamp = (d) => (d ? new Date(d).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/ (am|pm)$/i, x => x.toUpperCase()) : '');
+const clock = (d) => stamp(d).split(', ')[1] || '';
+// Several requisitions as one list: the same code becomes one line
+const joinRequisitions = (list, date) => {
+  const old = [...list].reverse();
+  const lines = {};
+  old.forEach(q => q.lines.forEach(l => { const x = lines[l.code] = lines[l.code] || { code: l.code, product: l.product, sizes: {} }; Object.entries(l.sizes).forEach(([s, v]) => { x.sizes[s] = num(x.sizes[s]) + num(v); }); }));
+  return { no: old.length > 1 ? `${old[0].no} to ${old[old.length - 1].no}` : old[0].no, date, includes: old.map(q => `${q.no}${q._created ? ` (${clock(q._created)})` : ''}`).join(', '), note: old.map(q => q.note).filter(Boolean).join(' • '), by: [...new Set(old.map(q => q.by).filter(Boolean))].join(', '), lines: Object.values(lines) };
+};
 const printRequisition = (req, w) => {
   const q = sortedReq(req, w);
   const sizes = sortSizes(q.lines.flatMap(l => Object.keys(l.sizes)), w.baseSizes);
-  printPage(requisitionPage({ ...q, brand: w.brand, logo: w.brand === BRANDS[0] ? `${window.location.origin}/brand/logo-dark.png` : '', sizes: sizes.map(sizeLabel), lines: q.lines.map(l => ({ code: l.code, style: pName(w.byCode[l.code]?.product || l.product), sizes: Object.fromEntries(Object.entries(l.sizes).map(([s, v]) => [sizeLabel(s), v])), total: sumSizes(l.sizes) })) }));
+  printPage(requisitionPage({ ...q, when: q.includes ? '' : stamp(q._created), brand: w.brand, logo: w.brand === BRANDS[0] ? `${window.location.origin}/brand/logo-dark.png` : '', sizes: sizes.map(sizeLabel), lines: q.lines.map(l => ({ code: l.code, style: pName(w.byCode[l.code]?.product || l.product), sizes: Object.fromEntries(Object.entries(l.sizes).map(([s, v]) => [sizeLabel(s), v])), total: sumSizes(l.sizes) })) }));
 };
 const csvRequisition = (req, w) => {
   const q = sortedReq(req, w);
@@ -921,7 +949,7 @@ function NewRequisition({ w, rows }) {
     const ok = await addRecord('wh_requisition', { date: workDate, brand: w.brand, no, lines, qty: total, note, by: currentUser.name });
     if (!ok) return;
     notify(`Requisition ${no} made: ${pcs(total)} ✓`, 'ok');
-    printRequisition({ no, date: workDate, note, by: currentUser.name, lines }, w);
+    printRequisition({ no, date: workDate, _created: ok.created_at || new Date().toISOString(), note, by: currentUser.name, lines }, w);
   });
   return (
     <>
@@ -947,13 +975,15 @@ function NewRequisition({ w, rows }) {
 
 // Requisitions already made, with how much of each has come back from the factory
 function RequisitionList({ w, title, openOnly }) {
-  const { currentUser, deleteRecord } = useERP();
+  const { currentUser, deleteRecord, workDate } = useERP();
   const [open, setOpen] = useState(null);
+  const today = w.requisitions.filter(q => q.date === workDate);
   const list = w.requisitions.filter(q => !openOnly || q.received < q.qty);
   if (openOnly && !list.length) return null;
   return (
     <Card>
-      <SectionHead icon={ClipboardList} title={title} sub="Click one to see its codes. It is ticked off as the warehouse receives the pieces." />
+      <SectionHead icon={ClipboardList} title={title} sub="Click one to see its codes. It is ticked off as the warehouse receives the pieces."
+        right={today.length > 1 && <button type="button" className="btn btn-primary" onClick={() => printRequisition(joinRequisitions(today, workDate), w)}><Printer size={15} /> Print all of {workDate} in one, {pcs(today.reduce((a, q) => a + q.qty, 0))}</button>} />
       {list.length === 0 ? <div className="x-empty">No requisition made yet</div> : <div className="w-reqs">{list.map(q => {
         const done = Math.min(100, Math.round((q.received / Math.max(1, q.qty)) * 100));
         const cols = sortSizes(q.lines.flatMap(l => Object.keys(l.sizes)), w.baseSizes);
@@ -961,7 +991,7 @@ function RequisitionList({ w, title, openOnly }) {
           <div key={q.id} className="w-req">
             <div className="w-req-head">
               <button type="button" aria-expanded={open === q.id} onClick={() => setOpen(open === q.id ? null : q.id)}>
-                <b>{q.no}</b><span>{q.date}<small>{codesText(q.lines.length)}</small></span><span className="w-left"><div><i style={{ width: `${done}%` }} /></div><span>{done}%</span></span><strong>{pcs(q.qty)}<small>{q.received >= q.qty ? 'all received' : `${fmtNum(q.qty - q.received)} to come`}</small></strong><ChevronDown size={18} className={`w-chev ${open === q.id ? 'up' : ''}`} />
+                <b>{q.no}</b><span>{q.date}<small>{q._created ? `Printed ${clock(q._created)} • ` : ''}{codesText(q.lines.length)}</small></span><span className="w-left"><div><i style={{ width: `${done}%` }} /></div><span>{done}%</span></span><strong>{pcs(q.qty)}<small>{q.received >= q.qty ? 'all received' : `${fmtNum(q.qty - q.received)} to come`}</small></strong><ChevronDown size={18} className={`w-chev ${open === q.id ? 'up' : ''}`} />
               </button>
               <div className="w-rowacts"><button type="button" className="x-icon-btn" title="Print or save as PDF" aria-label={`Print requisition ${q.no}`} onClick={() => printRequisition(q, w)}><Printer size={14} /></button><button type="button" className="x-icon-btn" title="Excel (CSV)" aria-label={`Download requisition ${q.no}`} onClick={() => csvRequisition(q, w)}><Download size={14} /></button>{currentUser.isBoss && <button type="button" className="x-icon-btn red" title="Delete (Boss only)" aria-label={`Delete requisition ${q.no}`} onClick={() => window.confirm(`Delete requisition ${q.no}? Its pieces go back to the "to make" list.`) && deleteRecord(q.id, true)}><Trash2 size={14} /></button>}</div>
             </div>
@@ -979,12 +1009,14 @@ function RequisitionTab({ w }) {
   const rows = w.rows.filter(r => sumSizes(r.toMake)).sort(w.byCategory);
   const day = dayOrders(w.moves, workDate).sort(w.byCategory);
   const sum = (k) => day.reduce((a, r) => a + sumSizes(r[k]), 0);
+  const last = w.requisitions[0];
   const asked = w.requisitions.reduce((a, q) => a + Math.max(0, q.qty - q.received), 0);
   return (
     <>
       <div className="w-totals">{[[`Ordered ${workDate}`, sum('ordered')], ['From stock', sum('stock')], ['Had to be made', sum('make')], ['At the factory now', asked], ['Not on a requisition yet', rows.reduce((a, r) => a + sumSizes(r.toMake), 0)]].map(([l, v], i) => <div key={l} className={i === 4 ? 'last' : ''}><span>{l}</span><b><Count value={v} /></b><small>pcs</small></div>)}</div>
       <Card>
-        <SectionHead icon={Factory} title="New requisition" sub="Ordered, not in stock and not asked from the factory yet. Change a number if you want more or fewer." />
+        <SectionHead icon={Factory} title="New requisition" sub="Every code that is ordered but not in stock, all categories on one print. Change a number if you want more or fewer." />
+        {last && <div className="w-last"><Printer size={17} /><span>Last requisition: <b>{last.no}</b>, printed <b>{stamp(last._created) || last.date}</b>, {pcs(last.qty)}</span><small>Printed pieces are not added again. Only new orders come here.</small></div>}
         {rows.length ? <NewRequisition key={rows.map(r => `${r.code}${sizeText(r.toMake)}`).join()} w={w} rows={rows} /> : <div className="w-none"><Check size={26} /><b>Nothing new to make</b><span>Every order is covered by stock or by a requisition</span></div>}
       </Card>
       <RequisitionList w={w} title="Requisitions made" />
@@ -1180,7 +1212,7 @@ function CodeModal({ code, w, onClose, onCount, onEntry }) {
       </div>
       <div className="w-code-price"><div>{r.regular ? <><span>Regular <b>{tk(r.regular)}</b></span><span>Discount <b>{r.discount ? tk(r.discount) : '—'}</b></span></> : <span>No price set yet</span>}</div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPrint(true)}><Printer size={14} /> Print labels</button></div>
-      {print && <LabelModal w={w} items={[{ code, product: r.product, sizes: Object.fromEntries(sizes.map(x => [x, Math.max(0, r.sizes[x].stock)])) }]} onClose={() => setPrint(false)} />}
+      {print && <LabelModal w={w} items={[{ code, product: r.product, sizes: labelSizes(r, w) }]} fresh onClose={() => setPrint(false)} />}
       <div className="w-acts">
         {[['sold', ShoppingCart, 'Sell'], ['shop', Store, 'To shop'], ['office', Building2, 'Head office'], ['other', Gift, 'Others'], ['returned', Undo2, 'Return'], ['received', Plus, 'Add stock']].map(([k, Icon, l]) => <button key={k} type="button" onClick={() => onEntry(k, { code, product: r.product })}><Icon size={16} /> {l}</button>)}
       </div>
@@ -1286,7 +1318,7 @@ function CodeTable({ w, metric, codes, showCategory, onCode, onEdit }) {
   const sum = (f) => fmtNum(codes.reduce((a, c) => a + num(f(c)), 0));
   return (
     <>
-      {print && <LabelModal w={w} items={[{ code: print.code, product: print.product, sizes: Object.fromEntries(Object.entries(print.sizes).filter(([, v]) => v.stock > 0).map(([k, v]) => [k, v.stock])) }]} onClose={() => setPrint(null)} />}
+      {print && <LabelModal w={w} items={[{ code: print.code, product: print.product, sizes: labelSizes(print, w) }]} fresh onClose={() => setPrint(null)} />}
       <div className="table-wrap w-full">
         <table className="erp-table w-stock">
           <thead><tr><th>Code</th>{showCategory && <th>Category</th>}{cols.map(c => <th key={c} className="w-c">{sizeLabel(c)}</th>)}<th className="num">{isStock ? 'In stock' : 'Pieces'}</th>{isStock ? <><th className="num">Regular</th><th className="num">Discount</th><th style={{ minWidth: 96 }}>Left</th><th className="num">Sold</th></> : <th className="num">In stock</th>}<th className="num">Returned</th><th /></tr></thead>
@@ -1315,7 +1347,6 @@ function CodeTable({ w, metric, codes, showCategory, onCode, onEdit }) {
 
 // Every category as a card; a card opens its own full page
 function CategoryCards({ metric, groups, empty, onOpen, onAdd, onNew }) {
-  const m = METRICS[metric];
   const total = groups.reduce((a, g) => a + g.qty, 0);
   const codes = groups.reduce((a, g) => a + g.codes.length, 0);
   const card = (key, name, qty, count, Icon, i, all) => (
@@ -1641,6 +1672,8 @@ export const STOCK_CSS = `
   .w-pick button.sr { --b: #4B515B; } .w-pick .w-mark { border: 1px solid var(--border); }
   .w-pick button.on { border-color: var(--b); background: color-mix(in srgb, var(--b) 5%, #fff); }
   .w-pick .w-mark { width: 34px; height: 34px; border-radius: 10px; font-size: 13px; }
+  .w-last { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 13px 18px; margin-bottom: 14px; border: 1px solid #B4CDF0; border-radius: 16px; background: #EDF4FE; color: #1E3A63; font-size: 14.5px; } .w-last svg { flex: none; } .w-last small { margin-left: auto; font-size: 13px; color: #3F5573; }
+  .w-a4 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-top: 10px; border-radius: 12px; background: #FFF6DC; color: #6B4700; font-size: 14px; } .w-a4.full { background: #EAF7EE; color: #14602F; }
   .w-waiting.idle { border-radius: 18px; padding: 14px 26px; }
   .w-waiting { width: 100%; display: flex; align-items: center; gap: 12px; font: inherit; font-size: 14px; text-align: left; cursor: pointer; background: #FFF8E6; border: 1px solid #F6D68B; color: #7A4A06; border-radius: 14px; padding: 12px 16px; margin-bottom: 14px; }
   .w-waiting span { flex: 1; } .w-waiting em { font-style: normal; font-weight: 700; display: flex; align-items: center; gap: 6px; } .w-waiting em svg { animation: w-nudge 1.4s ease-in-out infinite; }

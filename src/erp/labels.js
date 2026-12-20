@@ -35,7 +35,7 @@ export const taka = (n) => `Tk ${Number(n).toLocaleString('en-IN', { maximumFrac
 export const PAPERS = {
   '50x30': { name: 'Label 50 × 30 mm', w: 50, h: 30 },
   '40x30': { name: 'Label 40 × 30 mm', w: 40, h: 30 },
-  a4: { name: 'A4 page, 30 labels', w: 64, h: 33 },
+  a4: { name: 'A4 page, 30 labels', w: 70, h: 29.69, inside: 60 }, // 3 × 10, the full page
 };
 
 // label: { brand, product, code, size, regular, discount }
@@ -46,20 +46,25 @@ export function labelHtml(l, width) {
   return `<div class="label"><div class="brand">${esc(l.brand)}</div><div class="bar">${barcodeSvg(barcode, width)}</div><div class="code">${esc(l.code)}${l.size ? `<i>${esc(l.size)}</i>` : ''}</div><div class="style">${esc(l.product)}</div><div class="price">${price}</div></div>`;
 }
 
+export const A4_LABELS = 30;
 export function labelsPage(labels, paper) {
   const p = PAPERS[paper];
   const sheet = paper === 'a4';
+  const html = labels.map((l) => labelHtml(l, p.inside || p.w));
+  // Every A4 page is its own block of 30, so a page never holds more or fewer
+  const body = sheet ? Array.from({ length: Math.ceil(html.length / A4_LABELS) }, (_, i) => `<section>${html.slice(i * A4_LABELS, (i + 1) * A4_LABELS).join('')}</section>`).join('') : html.join('');
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Labels</title><style>
-    @page { size: ${sheet ? 'A4' : `${p.w}mm ${p.h}mm`}; margin: ${sheet ? '8mm 9mm' : '0'}; }
+    @page { size: ${sheet ? 'A4' : `${p.w}mm ${p.h}mm`}; margin: 0; }
     * { box-sizing: border-box; margin: 0; } body { font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; }
-    .label { width: ${p.w}mm; height: ${sheet ? p.h : p.h - 0.2}mm; padding: 1.4mm 0; display: flex; flex-direction: column; justify-content: space-between; text-align: center; line-height: 1.1; overflow: hidden; ${sheet ? 'outline: .1mm dashed #bbb; break-inside: avoid;' : 'break-after: page;'} }
+    .label { width: ${p.w}mm; height: ${sheet ? p.h : p.h - 0.2}mm; padding: ${sheet ? '1.6mm 5mm' : '1.4mm 0'}; display: flex; flex-direction: column; justify-content: space-between; text-align: center; line-height: 1.1; overflow: hidden; ${sheet ? 'outline: .1mm dashed #bbb; break-inside: avoid;' : 'break-after: page;'} }
+    ${sheet ? '.label:nth-child(-n+3) { padding: 4.6mm 5mm .4mm; } .label:nth-child(n+28) { padding: .4mm 5mm 4.6mm; } .label:nth-child(-n+3) .bar, .label:nth-child(n+28) .bar { height: 7.4mm; } /* printers leave the paper edge blank */' : ''}
     .label:last-child { break-after: auto; }
     .brand { font-size: 10.5pt; font-weight: 700; letter-spacing: .2mm; white-space: nowrap; } .style { font-size: 8.5pt; font-weight: 700; white-space: nowrap; overflow: hidden; }
     .bar { height: ${p.h > 31 ? 10.5 : 8.5}mm; } .bar svg { height: 100%; display: block; }
     .code { display: flex; justify-content: center; align-items: center; gap: 2mm; font-size: 10pt; font-weight: 700; } .code i { font-style: normal; border: .35mm solid #000; border-radius: .8mm; padding: 0 1.4mm; }
     .price { display: flex; justify-content: center; align-items: baseline; gap: 2.5mm; font-size: 11pt; } .price s { font-size: 8.5pt; }
-    ${sheet ? 'body { display: grid; grid-template-columns: repeat(3, 64mm); }' : ''}
-  </style></head><body>${labels.map((l) => labelHtml(l, p.w)).join('')}</body></html>`;
+    ${sheet ? 'section { display: grid; grid-template-columns: repeat(3, 70mm); align-content: start; height: 296.9mm; overflow: hidden; break-after: page; } section:last-child { break-after: auto; }' : ''}
+  </style></head><body>${body}</body></html>`;
 }
 
 // Prints a page without leaving the ERP
@@ -73,7 +78,7 @@ export function printPage(html) {
   document.body.appendChild(frame);
 }
 
-// req: { brand, logo, no, date, by, note, sizes: ['M', …], lines: [{ code, style, sizes, total }] }
+// req: { brand, logo, no, date, when, includes, by, note, sizes: ['M', …], lines: [{ code, style, sizes, total }] }
 // One line per code, lines already in category order: all Panjabi first, then all Jackets, each with its own total.
 export function requisitionPage(req) {
   const total = (s) => req.lines.reduce((a, l) => a + (Number(l.sizes[s]) || 0), 0);
@@ -89,7 +94,7 @@ export function requisitionPage(req) {
     .meta { text-align: right; line-height: 1.5; } table { width: 100%; border-collapse: collapse; } th, td { border: .25mm solid #000; padding: 2mm 2.4mm; text-align: left; } th { background: #eee; } thead { display: table-header-group; } tr { break-inside: avoid; }
     .n { text-align: center; width: 16mm; } .t { font-weight: 700; } .c { font-weight: 700; font-size: 12pt; } tfoot { display: table-row-group; } tfoot td { font-weight: 700; background: #ddd; font-size: 12pt; } .g td { font-weight: 700; font-size: 12.5pt; background: #111; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; break-after: avoid; } .sub td { font-weight: 700; background: #f2f2f2; } .note { margin-top: 4mm; }
     .sign { display: flex; justify-content: space-between; margin-top: 24mm; break-inside: avoid; } .sign div { width: 48mm; border-top: .25mm solid #000; padding-top: 1.5mm; text-align: center; font-size: 10pt; }
-  </style></head><body><header><div>${req.logo ? `<img src="${esc(req.logo)}" alt="${esc(req.brand)}" style="height:19mm;display:block;margin-bottom:2mm">` : `<h1>${esc(req.brand)}</h1>`}<h2>Factory requisition</h2></div><div class="meta">No: <b>${esc(req.no)}</b><br>Date: <b>${esc(req.date)}</b><br>Total: <b>${all.toLocaleString('en-IN')} pcs</b></div></header>
+  </style></head><body><header><div>${req.logo ? `<img src="${esc(req.logo)}" alt="${esc(req.brand)}" style="height:19mm;display:block;margin-bottom:2mm">` : `<h1>${esc(req.brand)}</h1>`}<h2>Factory requisition</h2>${req.includes ? `<p style="margin-top:1.5mm;font-size:9.5pt">All requisitions of the day: ${esc(req.includes)}</p>` : ''}</div><div class="meta">No: <b>${esc(req.no)}</b><br>${req.when ? `Made: <b>${esc(req.when)}</b>` : `Date: <b>${esc(req.date)}</b>`}<br>Total: <b>${all.toLocaleString('en-IN')} pcs</b></div></header>
   <table><thead><tr><th class="n">SL</th><th>Code</th><th>Style</th>${req.sizes.map((s) => `<th class="n">${esc(s)}</th>`).join('')}<th class="n">Total</th></tr></thead>
   ${groups.map((g) => `<tbody><tr class="g"><td colspan="${4 + req.sizes.length}">${esc(g.style)}</td></tr>${g.lines.map((l) => `<tr><td class="n">${++sl}</td><td class="c">${esc(l.code)}</td><td>${esc(l.style)}</td>${req.sizes.map((s) => cell(l.sizes[s])).join('')}<td class="n t">${l.total.toLocaleString('en-IN')}</td></tr>`).join('')}${groups.length > 1 ? `<tr class="sub"><td colspan="3">${esc(g.style)} total</td>${req.sizes.map((s) => cell(sum(g.lines, s))).join('')}<td class="n">${g.lines.reduce((a, l) => a + l.total, 0).toLocaleString('en-IN')}</td></tr>` : ''}</tbody>`).join('')}
   <tfoot><tr><td colspan="3">Total, ${req.lines.length} ${req.lines.length === 1 ? 'code' : 'codes'}</td>${req.sizes.map((s) => cell(total(s))).join('')}<td class="n">${all.toLocaleString('en-IN')}</td></tr></tfoot></table>
