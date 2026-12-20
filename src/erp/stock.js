@@ -1,12 +1,18 @@
 // Warehouse stock maths — no React here, so it can be tested on its own.
 // Nothing stores a "current stock" number: stock is always worked out from the entries
-//   received + returned (good) + count corrections − sold − sent to shops
+//   received + returned (good) + cancelled orders + count corrections − sold − sent to shops − others
 // so one wrong entry can be removed and every total corrects itself.
 
 export const NO_SIZE = '—'; // pieces entered before sizes existed
 export const DEFAULT_SIZES = ['M', 'L', 'XL', 'XXL'];
 export const GOOD = 'ভালো';
 export const DAMAGED = 'ড্যামেজ';
+
+
+// Two shops, two separate stocks. Entries made before brands existed belong to the first one.
+export const BRANDS = ["Swapon's World", 'Stone Rose'];
+export const normBrand = (b) => (/stone|rose/i.test(b || '') ? BRANDS[1] : /swapon/i.test(b || '') ? BRANDS[0] : '');
+export const brandOf = (rec) => normBrand(rec && rec.brand) || BRANDS[0];
 
 const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
 const BN = '০১২৩৪৫৬৭৮৯';
@@ -31,7 +37,7 @@ const sizesOf = (rec, qtyKey = 'qty') => {
   if (rec.sizes && typeof rec.sizes === 'object') return cleanSizes(rec.sizes);
   return n(rec[qtyKey]) ? { [NO_SIZE]: n(rec[qtyKey]) } : {};
 };
-export const sizeText = (o) => Object.entries(o || {}).filter(([, v]) => n(v)).map(([k, v]) => `${k === NO_SIZE ? 'সাইজ ছাড়া' : k}-${v}`).join(', ');
+export const sizeText = (o) => Object.entries(o || {}).filter(([, v]) => n(v)).map(([k, v]) => `${k === NO_SIZE ? 'No size' : k}-${v}`).join(', ');
 
 const ORDER = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
 export const sortSizes = (list, preferred = []) => {
@@ -44,65 +50,86 @@ export const sortSizes = (list, preferred = []) => {
   return [...new Set(list)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 };
 
-// Which entry type changes which column, and in which direction the stock moves
-const EFFECT = { receive: ['received', 1], sale: ['sold', -1], return: ['returned', 1], damaged: ['damaged', 0], shop: ['shop', -1], adjust: ['adjusted', 1], send: ['sent', 0] };
+// type: [column it adds to, stock direction, column direction]
+const EFFECT = {
+  send: ['sent', 0, 1], receive: ['received', 1, 1], sale: ['sold', -1, 1], cancel: ['sold', 1, -1], return: ['returned', 1, 1],
+  damaged: ['damaged', 0, 1], shop: ['shop', -1, 1], other: ['other', -1, 1], adjust: ['adjusted', 1, 1],
+};
+const blank = () => ({ sent: 0, received: 0, sold: 0, returned: 0, damaged: 0, shop: 0, other: 0, adjusted: 0, stock: 0 });
 
-export function buildStock({ sends = [], recv = [], sales = [], returns = [], disp = [], adjust = [] }) {
+export function buildStock({ sends = [], recv = [], sales = [], cancels = [], returns = [], disp = [], others = [], adjust = [] }) {
   const codes = {};
   const moves = [];
   const get = (code, product) => {
     const k = normCode(code) || '?';
-    if (!codes[k]) codes[k] = { code: k, product: '', sent: 0, received: 0, sold: 0, returned: 0, damaged: 0, shop: 0, adjusted: 0, stock: 0, sizes: {}, shops: {} };
+    if (!codes[k]) codes[k] = { code: k, product: '', ...blank(), sizes: {}, shops: {} };
     if (product && !codes[k].product) codes[k].product = product;
     return codes[k];
   };
   const put = (type, rec, item, extra = {}) => {
     const sizes = item.sizes;
     const row = get(item.code, item.product);
-    const [col, dir] = EFFECT[type];
+    const [col, dir, colDir] = EFFECT[type];
     Object.entries(sizes).forEach(([s, v]) => {
-      const c = row.sizes[s] = row.sizes[s] || { sent: 0, received: 0, sold: 0, returned: 0, damaged: 0, shop: 0, adjusted: 0, stock: 0 };
-      c[col] += v; c.stock += dir * v;
-      row[col] += v; row.stock += dir * v;
+      const c = row.sizes[s] = row.sizes[s] || blank();
+      c[col] += colDir * v; c.stock += dir * v;
+      row[col] += colDir * v; row.stock += dir * v;
       if (type === 'shop') row.shops[rec.shop || '—'] = (row.shops[rec.shop || '—'] || 0) + v;
     });
-    moves.push({ type, dir, id: rec._id, col: rec._col, created: rec._created, date: rec.date, code: row.code, product: item.product || row.product, sizes, qty: sumSizes(sizes), by: rec.by, ...extra });
+    moves.push({ type, dir, id: rec._id, date: rec.date, code: row.code, product: item.product || row.product, sizes, qty: sumSizes(sizes), by: rec.by, ...extra });
   };
-  const byId = (a, b) => a._id - b._id;
+  const each = (list, type, qtyKey, extra) => list.forEach((r) => put(type, r, { code: r.code, product: r.product, sizes: sizesOf(r, qtyKey) }, extra(r)));
+  each(sends, 'send', 'qty', (r) => ({ note: r.note }));
+  each(recv, 'receive', 'qtyReceived', (r) => ({ note: r.note }));
+  each(adjust, 'adjust', 'qty', (r) => ({ note: r.note }));
+  each(disp, 'shop', 'qty', (r) => ({ place: r.shop, note: [r.takenBy, r.remarks].filter(Boolean).join(' • ') }));
+  each(others, 'other', 'qty', (r) => ({ place: r.kind, note: [r.person, r.remarks].filter(Boolean).join(' • ') }));
 
-  [...sends].sort(byId).forEach((r) => put('send', r, { code: r.code, product: r.product, sizes: sizesOf(r) }, { note: r.note }));
-  [...recv].sort(byId).forEach((r) => put('receive', r, { code: r.code, product: r.product, sizes: sizesOf(r, 'qtyReceived') }, { note: r.note }));
-  [...adjust].sort(byId).forEach((r) => put('adjust', r, { code: r.code, product: r.product, sizes: sizesOf(r) }, { note: r.note }));
-
-  // one invoice is only ever deducted once, even if it reaches the database twice
+  // Orders, returns and cancels are read in the order they were entered, because each depends on the one before.
+  // One invoice is only ever deducted once, even if it reaches the database twice; after a cancel it may be deducted again.
   const invoices = {};
-  [...sales].sort(byId).forEach((r) => (r.orders || []).forEach((o) => {
-    const inv = normInvoice(o.invoice);
-    if (inv && invoices[inv]) return;
-    const rec = { invoice: inv, date: r.date, id: r._id, source: r.source, items: [] };
-    if (inv) invoices[inv] = rec;
-    (o.items || []).forEach((it) => {
-      const item = { code: normCode(it.code), product: it.product, sizes: cleanSizes(it.sizes) };
-      rec.items.push({ ...item, back: {} });
-      put('sale', r, item, { invoice: inv, source: r.source, note: r.note });
-    });
-  }));
-
-  [...returns].sort(byId).forEach((r) => {
-    const inv = normInvoice(r.invoice);
-    const item = { code: r.code, product: r.product, sizes: sizesOf(r) };
-    put(r.condition === DAMAGED ? 'damaged' : 'return', r, item, { invoice: inv, note: r.note });
-    if (inv && invoices[inv]) {
-      Object.entries(item.sizes).forEach(([s, v]) => {
-        let left = v;
-        invoices[inv].items.filter((i) => i.code === normCode(r.code)).forEach((line) => {
-          const take = Math.min(left, n(line.sizes[s]) - n(line.back[s]));
-          if (take > 0) { line.back[s] = n(line.back[s]) + take; left -= take; }
+  const left = (line) => Object.fromEntries(Object.entries(line.sizes).map(([s, v]) => [s, v - n(line.back[s])]).filter(([, v]) => v > 0));
+  const giveBack = (line, sizes) => Object.entries(sizes).forEach(([s, v]) => { line.back[s] = n(line.back[s]) + v; });
+  [...sales.map((r) => ['sale', r]), ...cancels.map((r) => ['cancel', r]), ...returns.map((r) => ['return', r])]
+    .sort((a, b) => a[1]._id - b[1]._id).forEach(([kind, r]) => {
+      if (kind === 'sale') {
+        (r.orders || []).forEach((o) => {
+          const inv = normInvoice(o.invoice);
+          if (inv && invoices[inv] && !invoices[inv].cancelled) return;
+          const rec = { invoice: inv, date: r.date, source: r.source, items: [], cancelled: false };
+          if (inv) invoices[inv] = rec;
+          (o.items || []).forEach((it) => {
+            const item = { code: normCode(it.code), product: it.product, sizes: cleanSizes(it.sizes) };
+            rec.items.push({ ...item, back: {} });
+            put('sale', r, item, { invoice: inv, place: r.source, note: r.note });
+          });
         });
-      });
-    }
-  });
-  [...disp].sort(byId).forEach((r) => put('shop', r, { code: r.code, product: r.product, sizes: sizesOf(r) }, { shop: r.shop, note: [r.takenBy, r.remarks].filter(Boolean).join(' • ') }));
+      } else if (kind === 'cancel') {
+        (r.orders || []).forEach((o) => {
+          const rec = invoices[normInvoice(o.invoice)];
+          if (!rec || rec.cancelled) return;
+          rec.cancelled = true;
+          rec.items.forEach((line) => { // only what has not come back already
+            const sizes = left(line);
+            if (sumSizes(sizes)) put('cancel', r, { ...line, sizes }, { invoice: rec.invoice, place: rec.source, note: r.note });
+            giveBack(line, sizes);
+          });
+        });
+      } else {
+        const inv = normInvoice(r.invoice);
+        const item = { code: r.code, product: r.product, sizes: sizesOf(r) };
+        put(r.condition === DAMAGED ? 'damaged' : 'return', r, item, { invoice: inv, note: r.note });
+        if (inv && invoices[inv]) {
+          Object.entries(item.sizes).forEach(([s, v]) => {
+            let rest = v;
+            invoices[inv].items.filter((i) => i.code === normCode(r.code)).forEach((line) => {
+              const take = Math.min(rest, n(line.sizes[s]) - n(line.back[s]));
+              if (take > 0) { giveBack(line, { [s]: take }); rest -= take; }
+            });
+          });
+        }
+      }
+    });
 
   const rows = Object.values(codes).map((r) => {
     const base = r.received + r.adjusted;
@@ -111,6 +138,26 @@ export function buildStock({ sends = [], recv = [], sales = [], returns = [], di
   const byCode = Object.fromEntries(rows.map((r) => [r.code, r]));
   moves.sort((a, b) => b.id - a.id);
   return { rows, byCode, moves, invoices };
+}
+
+// Splits every list by brand, then works out each brand's stock on its own
+export function buildBrands(data) {
+  return Object.fromEntries(BRANDS.map((b) => [b, buildStock(Object.fromEntries(Object.entries(data).map(([k, list]) => [k, list.filter((r) => brandOf(r) === b)])))]));
+}
+
+// Adds movements up into product → code → size. Cancelled orders are taken off the sales.
+export function groupMoves(moves, types) {
+  const out = {};
+  moves.forEach((m) => {
+    if (!types.includes(m.type)) return;
+    const sign = m.type === 'cancel' ? -1 : 1;
+    const p = out[m.product || ''] = out[m.product || ''] || { product: m.product || '', qty: 0, codes: {} };
+    const c = p.codes[m.code] = p.codes[m.code] || { code: m.code, qty: 0, sizes: {} };
+    p.qty += sign * m.qty; c.qty += sign * m.qty;
+    Object.entries(m.sizes).forEach(([s, v]) => { c.sizes[s] = (c.sizes[s] || 0) + sign * v; });
+  });
+  return Object.values(out).map((p) => ({ ...p, codes: Object.values(p.codes).filter((c) => c.qty).sort((a, b) => b.qty - a.qty) }))
+    .filter((p) => p.codes.length).sort((a, b) => b.qty - a.qty);
 }
 
 export const availOf = (byCode, code, size) => n(byCode[normCode(code)]?.sizes?.[size]?.stock);
@@ -138,7 +185,8 @@ const HEAD = {
   qty: /^(qty|quantity|pcs|pieces?|পিস|পরিমাণ)\.?$/i,
   status: /^((order|delivery)[ _-]?)?status$|^স্ট্যাটাস$/i,
 };
-const SKIP = /cancel|return|refund|fail|trash|বাতিল|ক্যানসেল|রিটার্ন/i;
+export const CANCELLED = /cancel|trash|fail|void|reject|বাতিল|ক্যানসেল/i;
+export const RETURNED = /return|refund|রিটার্ন|ফেরত/i;
 
 export function splitRows(text) {
   const t = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
@@ -190,12 +238,12 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
   const orders = []; const at = {}; let last = '';
 
   (headed ? rows.slice(1) : rows).forEach((r, i) => {
-    let invoice = ''; let items = []; let problem = ''; let skip = false;
+    let invoice = ''; let items = []; let problem = ''; let status = '';
     const raw = r.filter(Boolean).join('  ');
     if (headed) {
       const c = (k) => (map[k] === undefined ? '' : r[map[k]] || '');
       invoice = normInvoice(c('invoice')) || last;
-      skip = SKIP.test(c('status'));
+      status = c('status');
       const qty = n(toLatin(c('qty')));
       const codeCell = c('code');
       const parts = codeCell ? [codeCell] : c('product').split(/[\n;|]|,(?=\s*\D*\d{2,})/);
@@ -211,17 +259,18 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
       invoice = firstIsCode ? '' : normInvoice(toks[0]);
       const f = findCode(firstIsCode ? raw : toks.slice(1).join(' '), codes);
       if (f) items = [{ code: f.code, sizes: findSizes(f.rest, sizes, 0) }];
-      skip = SKIP.test(raw);
+      status = raw;
     }
     if (invoice) last = invoice;
-    if (!invoice) problem = 'ইনভয়েস নম্বর নেই';
-    else if (!items.length) problem = 'কোড পাওয়া যায়নি';
-    else if (items.some((x) => !sumSizes(x.sizes))) problem = 'সাইজ পাওয়া যায়নি';
+    if (!invoice) problem = 'No invoice number';
+    else if (!items.length) problem = 'No product code found';
+    else if (items.some((x) => !sumSizes(x.sizes))) problem = 'No size found';
     const key = invoice || `?${i}`;
-    if (at[key] === undefined) { at[key] = orders.length; orders.push({ invoice, items: [], raw: [], problem: '', skip: false }); }
+    if (at[key] === undefined) { at[key] = orders.length; orders.push({ invoice, items: [], raw: [], problem: '', skip: false, cancel: false }); }
     const o = orders[at[key]];
     o.raw.push(raw);
-    if (skip) { o.skip = true; return; }
+    if (CANCELLED.test(status)) { o.cancel = true; return; }
+    if (RETURNED.test(status)) { o.skip = true; return; }
     if (problem && !o.problem) o.problem = problem;
     items.forEach((x) => {
       const same = o.items.find((y) => y.code === x.code);
@@ -232,22 +281,24 @@ export function parseOrders(text, { known = [], sizes = DEFAULT_SIZES }) {
   return orders;
 }
 
-// Decides, in order, which imported orders can be deducted right now
+// Decides, in order, which imported orders can be deducted (or put back) right now
 export function checkOrders(orders, { byCode, invoices }) {
   const used = {};
   return orders.map((o) => {
-    if (o.skip) return { ...o, state: 'skip', why: 'ক্যানসেল / রিটার্ন অর্ডার' };
-    if (o.invoice && invoices[o.invoice]) return { ...o, state: 'dup', why: 'আগেই মাইনাস হয়েছে' };
+    const live = o.invoice && invoices[o.invoice] && !invoices[o.invoice].cancelled;
+    if (o.cancel) return live ? { ...o, items: invoices[o.invoice].items, state: 'cancel', why: 'Cancelled — pieces go back to stock' } : { ...o, state: 'skip', why: 'Cancelled — was never deducted' };
+    if (o.skip) return { ...o, state: 'skip', why: 'Returned — enter it in the Return tab' };
+    if (live) return { ...o, state: 'dup', why: 'Already deducted' };
     if (o.problem) return { ...o, state: 'bad', why: o.problem };
     const unknown = o.items.find((i) => !byCode[i.code]);
-    if (unknown) return { ...o, state: 'bad', why: `কোড ${unknown.code} স্টকে নেই` };
+    if (unknown) return { ...o, state: 'bad', why: `Code ${unknown.code} is not in stock` };
     for (const i of o.items) {
       for (const [s, v] of Object.entries(i.sizes)) {
         const have = availOf(byCode, i.code, s) - (used[`${i.code}|${s}`] || 0);
-        if (v > have) return { ...o, state: 'short', why: `${i.code} ${s}: চাই ${v}, আছে ${Math.max(0, have)}` };
+        if (v > have) return { ...o, state: 'short', why: `${i.code} ${s}: need ${v}, have ${Math.max(0, have)}` };
       }
     }
     o.items.forEach((i) => Object.entries(i.sizes).forEach(([s, v]) => { used[`${i.code}|${s}`] = (used[`${i.code}|${s}`] || 0) + v; }));
-    return { ...o, state: 'ok', why: 'ঠিক আছে' };
+    return { ...o, state: 'ok', why: 'Ready' };
   });
 }

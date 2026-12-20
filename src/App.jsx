@@ -95,7 +95,7 @@ const USERS = [
   { id: 'orders', username: 'orders', pwHash: '3924ca95f26ccd78db0e6632922352d45a327de8e398d3e88187dd568da71243', name: 'Order Management', title: 'অর্ডার, কুরিয়ার ও ডেলিভারি ট্র্যাকিং', icon: ShoppingCart, isBoss: false },
   { id: 'factory', username: 'factory', pwHash: 'c361effb0fbc11c950d3b8d528fd5cb09630e94e523a6ff70987e16b461d5c75', name: 'Factory Manager', title: "Swapon's World & Stone Rose Production", icon: Factory, isBoss: false },
   { id: 'fabric_stock', username: 'fabric', pwHash: '73d4fc8b77487466049eaf0bff31db6904eac20245ef3f41ad308648705a52ad', name: 'Fabric Stock Entry', title: 'Cloth Inventory, Cost & Shortage Ledger', icon: Layers, isBoss: false },
-  { id: 'warehouse', username: 'warehouse', pwHash: '9c53c011f1505ac6a7bd646b2cf45bf2e332354f6b3b2db3bbaa78fe03bd1ea6', name: 'Warehouse', title: 'Receive, Online Sale, Return & Size-wise Stock', icon: Warehouse, isBoss: false },
+  { id: 'warehouse', username: 'warehouse', pwHash: '9c53c011f1505ac6a7bd646b2cf45bf2e332354f6b3b2db3bbaa78fe03bd1ea6', name: 'Warehouse', title: 'Stock by Brand, Product, Code & Size', icon: Warehouse, isBoss: false },
 ];
 
 const DEPT_GROUPS = [
@@ -1594,6 +1594,7 @@ export default function App() {
   const facAbsentCount = Math.max(0, facTotalSeats - facPresentCount);
 
   const renderCalendar = () => {
+    const english = activeDeptId === 'warehouse'; // the warehouse page is in English
     const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
     const firstDayIndex = new Date(calViewYear, calViewMonth, 1).getDay();
@@ -1611,20 +1612,20 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-dark" onClick={() => setIsCalendarOpen(!isCalendarOpen)}>
               <CalendarIcon size={15} color="#7DD3FC" />
-              {isCalendarOpen ? 'ক্যালেন্ডার বন্ধ করুন ▲' : 'ক্যালেন্ডার ও মাসিক সামারি ▼'}
+              {english ? (isCalendarOpen ? 'Close calendar ▲' : 'Calendar ▼') : isCalendarOpen ? 'ক্যালেন্ডার বন্ধ করুন ▲' : 'ক্যালেন্ডার ও মাসিক সামারি ▼'}
             </button>
             <div style={{ fontSize: 13, fontWeight: 600 }}>
-              তারিখ: <span className="date-pill">{selectedHistoryDate || 'সব তারিখ (All History)'}</span>
+              {english ? 'Date' : 'তারিখ'}: <span className="date-pill">{selectedHistoryDate || (english ? 'All dates' : 'সব তারিখ (All History)')}</span>
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className={`btn btn-sm ${selectedHistoryDate === todayStr ? 'btn-primary' : 'btn-ghost'}`}
               onClick={() => { setSelectedHistoryDate(todayStr); setIsCalendarOpen(false); }}>
-              আজকের তারিখ ({todayStr})
+              {english ? 'Today' : 'আজকের তারিখ'} ({todayStr})
             </button>
             <button type="button" className={`btn btn-sm ${selectedHistoryDate === '' ? 'btn-dark' : 'btn-ghost'}`}
               onClick={() => { setSelectedHistoryDate(''); setIsCalendarOpen(false); }}>
-              সব তারিখ দেখুন
+              {english ? 'All dates' : 'সব তারিখ দেখুন'}
             </button>
           </div>
         </div>
@@ -1637,7 +1638,7 @@ export default function App() {
               }}><ChevronLeft size={15} /></button>
               <div style={{ textAlign: 'center' }}>
                 <div style={{ fontWeight: 800, fontSize: 14 }}>{monthNames[calViewMonth]} {calViewYear}</div>
-                <div style={{ fontSize: 11, color: '#7DD3FC', fontWeight: 600 }}>মাসিক মোট রেকর্ড: {totalMonthEntries} টি</div>
+                <div style={{ fontSize: 11, color: '#7DD3FC', fontWeight: 600 }}>{english ? `Entries this month: ${totalMonthEntries}` : `মাসিক মোট রেকর্ড: ${totalMonthEntries} টি`}</div>
               </div>
               <button type="button" className="cal-nav" onClick={() => {
                 if (calViewMonth === 11) { setCalViewMonth(0); setCalViewYear(calViewYear + 1); } else setCalViewMonth(calViewMonth + 1);
@@ -1665,7 +1666,7 @@ export default function App() {
                       backgroundColor: isSelected ? '#1D4ED8' : (count > 0 ? '#16335A' : 'transparent')
                     }}>
                     <span style={{ fontSize: 12, fontWeight: 700, lineHeight: 1 }}>{dayNum}</span>
-                    {count > 0 && <span style={{ fontSize: 9, fontWeight: 800, color: isSelected ? '#fff' : '#7DD3FC', marginTop: 2, lineHeight: 1 }}>{count}টি</span>}
+                    {count > 0 && <span style={{ fontSize: 9, fontWeight: 800, color: isSelected ? '#fff' : '#7DD3FC', marginTop: 2, lineHeight: 1 }}>{count}{english ? '' : 'টি'}</span>}
                   </button>
                 );
               })}
@@ -2101,8 +2102,8 @@ export default function App() {
             <span className="x-user-txt"><b>{currentUser.name}</b><small>{currentUser.isBoss ? '👑 সব প্যানেলের অ্যাক্সেস' : `@${currentUser.username}`}</small></span>
           </div>
           <div className="x-user-actions">
-            <button type="button" onClick={() => { setPwMsg(''); setPwOpen(true); }}><Lock size={14} /> পাসওয়ার্ড</button>
-            <button type="button" className="out" onClick={handleLogout}><LogOut size={14} /> লগআউট</button>
+            <button type="button" onClick={() => { setPwMsg(''); setPwOpen(true); }}><Lock size={14} /> {activeDeptId === 'warehouse' ? 'Password' : 'পাসওয়ার্ড'}</button>
+            <button type="button" className="out" onClick={handleLogout}><LogOut size={14} /> {activeDeptId === 'warehouse' ? 'Log out' : 'লগআউট'}</button>
           </div>
         </div>
       </aside>
@@ -2138,10 +2139,10 @@ export default function App() {
             <span>Swapon's World ERP</span><span>/</span><strong>{activeDeptObj.name}</strong>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            {currentUser.id === 'dashboard' && <span className="badge blue" style={{ padding: '6px 14px' }}>👑 Boss Access — সব প্যানেল আনলকড</span>}
+            {currentUser.id === 'dashboard' && <span className="badge blue" style={{ padding: '6px 14px' }}>👑 Boss Access{activeDeptId === 'warehouse' ? '' : ' — সব প্যানেল আনলকড'}</span>}
             {canAssign && <AssignTaskButton label="কাজ দিন" />}
             <button type="button" className="x-search-btn" onClick={() => setPaletteOpen(true)} title="যেকোনো ডিপার্টমেন্টে দ্রুত যান">
-              <Search size={14} /> <span>দ্রুত খুঁজুন</span> <kbd>Ctrl K</kbd>
+              <Search size={14} /> <span>{activeDeptId === 'warehouse' ? 'Quick search' : 'দ্রুত খুঁজুন'}</span> <kbd>Ctrl K</kbd>
             </button>
             <div className="x-bell">
               <button className={`btn btn-ghost x-bell-btn ${bellCount ? 'ring' : ''}`} title="নোটিফিকেশন" onClick={() => {
@@ -2194,7 +2195,7 @@ export default function App() {
               )}
             </div>
             <button className="btn btn-ghost" onClick={() => fetchAllData()}>
-              <RefreshCw size={14} className={loading ? 'spin' : ''} /> রিফ্রেশ
+              <RefreshCw size={14} className={loading ? 'spin' : ''} /> {activeDeptId === 'warehouse' ? 'Refresh' : 'রিফ্রেশ'}
             </button>
           </div>
         </header>
