@@ -9,7 +9,8 @@ const dbHeaders = { apikey: DB_KEY, Authorization: `Bearer ${DB_KEY}`, 'Content-
 const BRANDS = { SW: "Swapon's World", SR: 'Stone Rose' };
 const ROLE = 'cx:pathao';
 const PATHAO_REPLY = 'f3992ecc-59da-4cbe-a049-a13da2018d51'; // the value Pathao's page asks every answer to carry
-const dhakaDay = (t) => { const d = t ? new Date(t) : new Date(); return new Date((Number.isNaN(d.getTime()) ? Date.now() : d.getTime()) + 6 * 3600e3).toISOString().slice(0, 10); };
+// Pathao writes times like "2026-12-21 15:37:50", already in Dhaka time
+const dhakaDay = (t) => { if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(String(t || ''))) return String(t).slice(0, 10); const d = t ? new Date(t) : new Date(); return new Date((Number.isNaN(d.getTime()) ? Date.now() : d.getTime()) + 6 * 3600e3).toISOString().slice(0, 10); };
 const same = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 const clean = (v, n = 60) => String(v ?? '').replace(/[^\w\-./: ]/g, '').slice(0, n);
 const num = (v) => Number(v) || 0;
