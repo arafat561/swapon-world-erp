@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   Megaphone, ClipboardList, CalendarDays, BarChart3, Target, TrendingUp, Headphones, UserCheck,
-  BellRing, DoorOpen, LogIn, Users, Package, Clock, Settings, Phone, AlertTriangle, CheckCircle2, Coffee
+  BellRing, DoorOpen, LogIn, Users, Package, Clock, Settings, Phone, AlertTriangle, CheckCircle2, Coffee, MonitorPlay, ExternalLink
 } from 'lucide-react';
 import {
   useERP, Card, SectionHead, Kpi, Progress, PageHead, MiniTabs, FollowUpChecklist, TaskMonitor, AssignedInbox,
@@ -211,6 +211,7 @@ export function CallCenterCoordinator() {
       <AssignedInbox role="cc_coordinator" />
       <MiniTabs value={tab} onChange={setTab} tabs={[
         { id: 'sales', label: 'সেলস ড্যাশবোর্ড', icon: TrendingUp },
+        { id: 'live', label: 'লাইভ ড্যাশবোর্ড', icon: MonitorPlay },
         { id: 'followup', label: 'দৈনিক ফলো-আপ', icon: ClipboardList },
         { id: 'entry', label: 'সেলস এন্ট্রি (সব শিফট)', icon: Package },
         { id: 'handover', label: 'অর্ডার বুঝে নেওয়া', icon: CheckCircle2, count: handover.length },
@@ -218,6 +219,7 @@ export function CallCenterCoordinator() {
         { id: 'tasks', label: 'কাজ', icon: AlertTriangle },
       ]} />
       {tab === 'reports' && <ReportCenter only={['sales', 'score']} />}
+      {tab === 'live' && <LiveDashboards />}
       {tab === 'sales' && (
         <>
           <SalesBoard />
@@ -286,6 +288,36 @@ function CallCenterLive() {
 }
 
 // =========================================================================
+// LIVE DASHBOARDS on the Hostinger server. They do not allow being shown inside another site, so each opens in its own tab.
+// =========================================================================
+const LIVE_LINKS = [
+  { url: 'https://69.62.79.116.sslip.io/', title: 'লাইভ অ্যানালিটিক্স ও অ্যাড রিপোর্ট', sub: 'মোট অ্যাড খরচ, ক্যাম্পেইন আর দৈনিক রিপোর্ট', icon: BarChart3, color: '#2F5FA8' },
+  { url: 'https://69.62.79.116.sslip.io/team-leader', title: 'টিম লিডার ড্যাশবোর্ড', sub: 'টিমের পারফরম্যান্স, অর্ডার, রিপ্লাই না পাওয়া মেসেজ', icon: Users, color: '#0F766E' },
+];
+function LiveDashboards() {
+  return (
+    <Card>
+      <SectionHead icon={MonitorPlay} title="লাইভ ড্যাশবোর্ড" sub="ক্লিক করলে নতুন ট্যাবে খুলবে। প্রথমবার ওই পেজের নিজের লগইন লাগতে পারে।" />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+        {LIVE_LINKS.map(l => (
+          <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="x-live-link" style={{ '--k': l.color }}>
+            <span className="x-live-ic"><l.icon size={24} /></span>
+            <span style={{ flex: 1, minWidth: 0 }}><b>{l.title}</b><small>{l.sub}</small></span>
+            <ExternalLink size={18} />
+          </a>
+        ))}
+      </div>
+    </Card>
+  );
+}
+export const LIVE_CSS = `
+  .x-live-link { display: flex; align-items: center; gap: 14px; padding: 18px 20px; border-radius: 20px; text-decoration: none; color: #fff; background: linear-gradient(120deg, var(--k), color-mix(in srgb, var(--k) 78%, #000)); box-shadow: 0 16px 28px -20px var(--k); transition: transform .2s, box-shadow .2s; }
+  .x-live-link:hover { transform: translateY(-3px); box-shadow: 0 22px 34px -18px var(--k); } .x-live-link:focus-visible { outline: 3px solid #9CC2FF; outline-offset: 3px; }
+  .x-live-link b { display: block; font-size: 16px; } .x-live-link small { display: block; margin-top: 3px; font-size: 13px; color: #fff; opacity: .92; }
+  .x-live-ic { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.18); }
+`;
+
+// =========================================================================
 // CALL CENTER TEAM LEADER (Morning / Evening)
 // =========================================================================
 export function CallCenterLeader({ shift }) {
@@ -305,12 +337,14 @@ export function CallCenterLeader({ shift }) {
       <MiniTabs value={tab} onChange={setTab} tabs={[
         { id: 'followup', label: '১৫-ধাপ ফলো-আপ', icon: ClipboardList },
         { id: 'calls', label: 'কল রিপোর্ট', icon: Phone },
+        { id: 'live', label: 'লাইভ ড্যাশবোর্ড', icon: MonitorPlay },
         { id: 'sales', label: 'সেলস রিপোর্ট', icon: TrendingUp },
         { id: 'entry', label: 'সেলস এন্ট্রি', icon: Package },
         { id: 'tasks', label: 'কাজ', icon: AlertTriangle },
       ]} />
       {tab === 'followup' && <FollowUpChecklist scope={def.scope} listKey={def.key} defaults={def.defaults} withTime title={`${shift} শিফট — ঘণ্টাভিত্তিক ফলো-আপ`} sub="প্রতিটি ধাপের পাশে সময় আছে — সময়মতো 'ফলো-আপ' বাটনে ক্লিক করুন, প্রয়োজনে নোট লিখুন" />}
       {tab === 'calls' && <CallCenterLive />}
+      {tab === 'live' && <LiveDashboards />}
       {tab === 'sales' && <SalesBoard shift={shift} />}
       {tab === 'entry' && <RecordManager col="cc_sales" title={`${shift} শিফট — সেলস এন্ট্রি`} sub="প্রতিজন সেলস পারসনের প্ল্যাটফর্ম অনুযায়ী সেল লিখুন" icon={Package} addLabel="সেলস যোগ করুন" startOpen
         filterFn={r => r.shift === shift} defaults={{ shift }} fields={salesFields(agentsKey, agentsDefault, true)} />}

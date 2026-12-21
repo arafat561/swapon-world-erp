@@ -4,7 +4,7 @@ import { Bell, Send } from 'lucide-react';
 import { ERPContext, EXTRA_CSS, THEME_CSS, SafeArea, Modal, CommandPalette, DeptGuide, parseTask, AssignTaskButton, AssignedInbox, NoticeBoard } from './erp/core.jsx';
 import Executive from './erp/Executive.jsx';
 import { GeneralManager, HeadOfOperation, AdminExtras } from './erp/Management.jsx';
-import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDesk } from './erp/Frontline.jsx';
+import { DigitalMarketing, CallCenterCoordinator, CallCenterLeader, ReceptionDesk, LIVE_CSS } from './erp/Frontline.jsx';
 import { FactoryManager, FabricStock } from './erp/Production.jsx';
 import SeniorAccounts from './erp/Accounts.jsx';
 import { TodayScore, GAME_CSS, GAME_DEPTS } from './erp/Gamify.jsx';
@@ -2063,7 +2063,7 @@ export default function App() {
   return (
     <ERPContext.Provider value={erpCtx}>
     <div className="app-shell">
-      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + FACTORY2_CSS + STOCK_CSS + REPORT_CSS + THEME_CSS}</style>
+      <style>{ENTERPRISE_CSS + EXTRA_CSS + GAME_CSS + FACTORY2_CSS + STOCK_CSS + REPORT_CSS + LIVE_CSS + THEME_CSS}</style>
 
       {/* SIDEBAR */}
       <aside className="sidebar">
