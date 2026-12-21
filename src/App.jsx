@@ -764,8 +764,10 @@ export default function App() {
 
   const [currentUser, setCurrentUser] = useState(null);
   const [activeDeptId, setActiveDeptId] = useState('dashboard');
-  const [whView, setWhView] = useState('stock'); // the warehouse has two pages: stock and report
-  const [repView, setRepView] = useState('overview'); // and the report has four
+  // The open page is kept for this browser tab, so a refresh stays on it
+  const navSaved = (() => { try { return JSON.parse(sessionStorage.getItem('swerp_nav') || 'null') || {}; } catch (e) { return {}; } })();
+  const [whView, setWhView] = useState(navSaved.wh === 'report' ? 'report' : 'stock'); // the warehouse has two pages: stock and report
+  const [repView, setRepView] = useState(REPORT_VIEWS.some(v => v[0] === navSaved.rep) ? navSaved.rep : 'overview'); // and the report has four
   const [usernameInput, setUsernameInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -1062,10 +1064,16 @@ export default function App() {
   useEffect(() => {
     if (currentUser) {
       fetchAllData();
-      setActiveDeptId(currentUser.id);
+      let saved = null;
+      try { saved = JSON.parse(sessionStorage.getItem('swerp_nav') || 'null'); } catch (e) { saved = null; }
+      setActiveDeptId(saved && saved.u === currentUser.id && saved.dept ? saved.dept : currentUser.id);
     }
     // eslint-disable-next-line
   }, [currentUser]);
+  useEffect(() => {
+    if (!currentUser) return;
+    try { sessionStorage.setItem('swerp_nav', JSON.stringify({ u: currentUser.id, dept: activeDeptId, wh: whView, rep: repView })); } catch (e) { /* ignore */ }
+  }, [currentUser, activeDeptId, whView, repView]);
 
   useEffect(() => {
     const targetDate = selectedHistoryDate || todayStr;
@@ -1299,7 +1307,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
+    try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem('swerp_nav'); } catch (e) { /* ignore */ }
     setCurrentUser(null);
     setTasks([]);
     stockRows.current = { max: 0, polls: 0, count: 0 };

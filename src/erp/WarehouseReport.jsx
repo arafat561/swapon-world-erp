@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, ShoppingCart, Undo2, Ban, Store, Building2, Gift, PackageCheck, Printer, Download, ChevronLeft, ChevronRight, Truck, Search, AlertTriangle, Shirt, CalendarDays, MapPin, ClipboardList } from 'lucide-react';
+import { Banknote, ShoppingCart, Undo2, Ban, Store, Building2, Gift, PackageCheck, Printer, Download, ChevronLeft, ChevronRight, Truck, Search, AlertTriangle, Shirt, CalendarDays, MapPin, ClipboardList, RefreshCw, X, Trash2 } from 'lucide-react';
 import { useERP, Card, SectionHead, fmtNum, downloadCsv } from './core.jsx';
 import { useWarehouse, Count, en, pName, sizeLabel, codesText, pcs, tk } from './Stock.jsx';
 import { BRANDS, normCode, sortSizes } from './stock.js';
@@ -44,46 +44,106 @@ export const REPORT_VIEWS = [['overview', 'Overview', 'Warehouse report'], ['cou
 
 const ratio = (back, done) => (done > 0 ? Math.round((back / done) * 100) : null);
 const pctText = (v) => (v === null ? '—' : `${v}%`);
-// SteadFast's own figures for the parcels booked in the period: delivered, partial, returned …
-const KPI = [['total', 'Booked', 'navy'], ['delivered', 'Delivered', 'green'], ['partial', 'Partial delivery', 'amber'], ['cancelled', 'Returned / cancelled', 'red'], ['pending', 'On the way', 'blue'], ['approval', 'Waiting approval', 'gray']];
-const NOW = { in_review: 'In review', delivery_processing: 'Being delivered', cod_processing: 'Money on the way', return_requests: 'Return requests' };
-const BRAND_TONE = { "Swapon's World": 'sw', 'Stone Rose': 'sr' };
-const finished = (o) => (o.delivered?.count || 0) + (o.partial?.count || 0) + (o.cancelled?.count || 0);
-const toneOf = (rr) => (rr === null ? '' : rr >= 20 ? 'bad' : rr >= 12 ? 'warn' : 'good');
+// Courier figures are kept in this browser, so the report opens at once with the last figures and updates behind them
+const CX_MEM = new Map();
+const CX_FLIGHT = new Map();
+const CX_SEEN = new Set();
+const CX_KEYS = 'swerp_cx_keys';
+const cxRead = (q) => {
+  if (CX_MEM.has(q)) return CX_MEM.get(q);
+  try { const v = JSON.parse(localStorage.getItem(`swerp_cx:${q}`) || 'null'); if (v?.data) { CX_MEM.set(q, v); return v; } } catch { /* nothing kept */ }
+  return null;
+};
+const cxWrite = (q, data) => {
+  const v = { t: Date.now(), data };
+  CX_MEM.set(q, v);
+  try {
+    const keys = [q, ...JSON.parse(localStorage.getItem(CX_KEYS) || '[]').filter(k => k !== q)];
+    keys.slice(10).forEach(k => localStorage.removeItem(`swerp_cx:${k}`)); // keep only the last ten periods
+    localStorage.setItem(CX_KEYS, JSON.stringify(keys.slice(0, 10)));
+    localStorage.setItem(`swerp_cx:${q}`, JSON.stringify(v));
+  } catch { /* full or private: the page still works */ }
+};
+// Fresh figures at most once a minute per period; the same question asked twice at once goes out once
+export function cxFetch(q, force = false) {
+  const c = cxRead(q);
+  if (!force && c && Date.now() - c.t < 60e3) return Promise.resolve(c.data);
+  if (CX_FLIGHT.has(q)) return CX_FLIGHT.get(q);
+  const p = fetch(`/api/courier?${q}`).then(r => (r.ok ? r.json() : Promise.reject(new Error('courier')))).then(j => { cxWrite(q, j); return j; }).finally(() => CX_FLIGHT.delete(q));
+  CX_FLIGHT.set(q, p);
+  return p;
+}
+const cxRefresh = () => CX_SEEN.forEach(f => f());
 function useCourier(query) {
-  const [res, setRes] = useState({ loading: true });
+  const [res, setRes] = useState(() => { const c = query && cxRead(query); return c ? { data: c.data, t: c.t, loading: true } : { loading: true }; });
+  const [force, setForce] = useState(0);
+  useEffect(() => { const f = () => setForce(k => k + 1); CX_SEEN.add(f); return () => { CX_SEEN.delete(f); }; }, []);
   useEffect(() => {
     if (!query) return undefined;
     let live = true;
-    setRes(r => ({ ...r, loading: true, failed: false }));
-    fetch(`/api/courier?${query}`).then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then(j => { if (live) setRes({ data: j }); }).catch(() => { if (live) setRes({ failed: true }); });
+    const c = cxRead(query);
+    setRes(c ? { data: c.data, t: c.t, loading: true } : { loading: true });
+    cxFetch(query, force > 0).then(j => { if (live) setRes({ data: j, t: cxRead(query)?.t || Date.now() }); })
+      .catch(() => { if (live) setRes(r => (r.data ? { ...r, loading: false, stale: true } : { failed: true })); });
     return () => { live = false; };
-  }, [query]);
+  }, [query, force]);
   return res;
 }
+
+// SteadFast's "partial delivery" is in practice a return where the customer paid only the delivery charge,
+// so for SteadFast it counts as returned. Pathao's partial delivery stays a delivery.
+const figs = (o = {}, courier = 'steadfast') => {
+  const c = (k) => o[k]?.count || 0;
+  const m = (k) => o[k]?.cod || 0;
+  const sf = courier === 'steadfast';
+  const charged = sf ? c('partial') : 0;
+  const delivered = c('delivered') + (sf ? 0 : c('partial'));
+  const returned = c('cancelled') + charged;
+  const done = delivered + returned;
+  return {
+    total: c('total'), delivered, returned, plain: c('cancelled'), charged, way: c('pending'), approval: c('approval'), done,
+    rr: ratio(returned, done), success: done ? Math.round((delivered / done) * 100) : null,
+    cod: { total: m('total'), delivered: m('delivered') + (sf ? 0 : m('partial')), charged: sf ? m('partial') : 0, way: m('pending'), approval: m('approval') },
+  };
+};
+const addOutcomes = (list) => list.reduce((a, o) => { Object.entries(o || {}).forEach(([k, v]) => { const x = a[k] = a[k] || { count: 0, cod: 0 }; x.count += v.count || 0; x.cod += v.cod || 0; }); return a; }, {});
+const NOW = { in_review: 'In review', delivery_processing: 'Being delivered', cod_processing: 'Money on the way', return_requests: 'Return requests' };
+const BRAND_TONE = { "Swapon's World": 'sw', 'Stone Rose': 'sr' };
+const toneOf = (rr) => (rr === null ? '' : rr >= 20 ? 'bad' : rr >= 12 ? 'warn' : 'good');
 const CNAME = { steadfast: 'SteadFast', pathao: 'Pathao' };
-function CourierResults({ brands, from, to, courier = 'steadfast' }) {
+const stamp = () => new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+const BrandMark = ({ b }) => <span className="wr-kb-logo">{b === BRANDS[0] ? <img src="/brand/mark-dark.png" alt="" /> : 'SR'}</span>;
+
+function CourierResults({ brands, from, to, courier = 'steadfast', onNow }) {
   const res = useCourier(`from=${from}&to=${to}`);
+  const sf = courier === 'steadfast';
   return (
     <div className="wr-kpis">{brands.map(b => {
       const x = res.data?.brands?.[b]?.[courier];
-      const o = x?.outcomes || {};
-      const rr = ratio(o.cancelled?.count || 0, finished(o));
+      const f = figs(x?.outcomes, courier);
+      const share = (v) => (v && f.total ? `${Math.round((v / f.total) * 100)}%` : '');
+      const tiles = [
+        ['Booked', f.total, f.cod.total ? money(f.cod.total) : '', 'navy'],
+        ['Delivered', f.delivered, [share(f.delivered), f.cod.delivered ? money(f.cod.delivered) : ''].filter(Boolean).join(' • '), 'green'],
+        ['Returned', f.returned, sf && f.charged ? `${fmtNum(f.plain)} returned + ${fmtNum(f.charged)} paid charge only` : share(f.returned), 'red'],
+        ['On the way', f.way, [share(f.way), f.cod.way ? money(f.cod.way) : ''].filter(Boolean).join(' • '), 'blue'],
+        ['Waiting approval', f.approval, [share(f.approval), f.cod.approval ? money(f.cod.approval) : ''].filter(Boolean).join(' • '), 'gray'],
+      ];
       return (
         <section key={b} className={`wr-kb ${BRAND_TONE[b]}`}>
-          <header><span className="wr-kb-logo">{b === BRANDS[0] ? <img src="/brand/mark-dark.png" alt="" /> : 'SR'}</span><div><b>{b}</b><small>{CNAME[courier]}{o.total?.count ? ` • ${fmtNum(o.total.count)} parcels • ${money(o.total.cod)}` : ''}</small></div>{x?.successRate !== null && x?.successRate !== undefined && <span className="wr-kb-rate"><b>{x.successRate}%</b><small>success</small></span>}</header>
+          <header><BrandMark b={b} /><div><b>{b}</b><small>{CNAME[courier]}{f.total ? ` • ${fmtNum(f.total)} parcels booked` : ''}</small></div>{f.success !== null && <span className="wr-kb-rate"><b>{f.success}%</b><small>delivered</small></span>}</header>
           {res.failed ? <div className="wr-sf-off bad">{CNAME[courier]} could not be read right now</div>
             : !x ? <div className="wr-kb-wait">{res.loading ? 'Loading…' : '—'}</div>
               : !x.connected ? <div className="wr-sf-off">Not connected yet</div>
-                : courier === 'pathao' && !o.total?.count ? <div className="wr-sf-off">No Pathao parcel recorded in this period yet. Pathao reports every parcel from the day its webhook was switched on.</div>
-                : x.error ? <div className="wr-sf-off bad">{x.error}</div>
-                  : <>
-                    <div className="wr-kb-grid">
-                      {KPI.map(([k, l, t]) => { const v = o[k] || { count: 0, cod: 0 }; return <div key={k} className={`wr-kt ${t} ${v.count ? '' : 'zero'}`}><small>{l}</small><b>{fmtNum(v.count)}</b><em>{v.count && k !== 'total' && o.total?.count ? `${Math.round((v.count / o.total.count) * 100)}%` : ''}{v.cod ? `${v.count && k !== 'total' && o.total?.count ? ' • ' : ''}${money(v.cod)}` : v.count ? '' : 'none'}</em></div>; })}
-                      <div className={`wr-kt ratio ${toneOf(rr)}`}><small>Return ratio</small><b>{pctText(rr)}</b><em>{rr === null ? 'Nothing finished yet' : 'of finished parcels'}</em></div>
-                    </div>
-                    {Object.keys(x.now || {}).length > 0 && <div className="wr-kb-now"><span>Right now</span>{Object.entries(x.now).map(([k, v]) => <i key={k}>{NOW[k] || k} <b>{fmtNum(v.count)}</b></i>)}</div>}
-                  </>}
+                : courier === 'pathao' && !f.total ? <div className="wr-sf-off">No Pathao parcel recorded in this period yet. Pathao reports every parcel from the day its webhook was switched on.</div>
+                  : x.error ? <div className="wr-sf-off bad">{x.error}</div>
+                    : <>
+                      <div className="wr-kb-grid">
+                        {tiles.map(([l, v, sub, t]) => <div key={l} className={`wr-kt ${t} ${v ? '' : 'zero'}`}><small>{l}</small><b>{fmtNum(v)}</b><em>{v ? sub : 'none'}</em></div>)}
+                        <div className={`wr-kt ratio ${toneOf(f.rr)}`}><small>Return ratio</small><b>{pctText(f.rr)}</b><em>{f.rr === null ? 'Nothing finished yet' : `${fmtNum(f.returned)} of ${fmtNum(f.done)} finished parcels`}</em></div>
+                      </div>
+                      {Object.keys(x.now || {}).length > 0 && <div className="wr-kb-now"><span>Right now</span>{Object.entries(x.now).map(([k, v]) => <button key={k} type="button" disabled={!onNow || !v.count} onClick={() => onNow?.(k)} title={onNow ? 'Show these orders' : undefined}>{NOW[k] || k} <b>{fmtNum(v.count)}</b>{onNow && v.count ? <ChevronRight size={14} /> : null}</button>)}</div>}
+                    </>}
         </section>
       );
     })}</div>
@@ -94,29 +154,35 @@ function CourierResults({ brands, from, to, courier = 'steadfast' }) {
 function CourierBoard({ brands, from, to, ws }) {
   const res = useCourier(`from=${from}&to=${to}`);
   const panels = ['steadfast', 'pathao'].flatMap(c => brands.map(b => ({ c, b, key: `${c}|${b}` })));
-  const [sel, setSel] = useState(panels[0].key);
+  const [sel, setSel] = useState(() => pick('swerp_cx_panel', v => v || ''));
   const cur = panels.find(x => x.key === sel) || panels[0];
+  const [now, setNow] = useState(null);
+  useEffect(() => { setNow(null); }, [cur.key, from, to]);
+  useEffect(() => { const t = setInterval(cxRefresh, 120e3); return () => clearInterval(t); }, []);
   const detail = useRef(null);
-  const choose = (k) => { setSel(k); requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+  const listAt = useRef(null);
+  const choose = (k, go = true) => { setSel(k); keep('swerp_cx_panel', k); if (go) requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+  const openNow = (k) => { setNow(k); requestAnimationFrame(() => listAt.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+  const when = res.t ? new Date(res.t).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }) : '';
   return (
     <>
+      <div className="wr-cx-bar"><span className={res.loading ? 'busy' : ''}>{res.loading ? (res.data ? `Showing ${when} figures, updating…` : 'Loading…') : res.stale ? `Could not update, showing ${when} figures` : when ? `Updated ${when} • updates by itself every 2 minutes` : ''}</span><button type="button" onClick={cxRefresh} disabled={res.loading}><RefreshCw size={15} /> Update now</button></div>
       {['steadfast', 'pathao'].map(c => (
         <div key={c} className="wr-cgroup">
           <h3 className="wr-h3"><span className={c === 'pathao' ? 'pa' : 'sf'}>{CNAME[c]}</span>{brands.length > 1 ? 'Swapon\'s World and Stone Rose' : brands[0]}</h3>
           <div className="wr-panels">{panels.filter(x => x.c === c).map(x => {
             const d = res.data?.brands?.[x.b]?.[c];
-            const o = d?.outcomes || {};
-            const rr = ratio(o.cancelled?.count || 0, finished(o));
+            const f = figs(d?.outcomes, c);
             return (
-              <button key={x.key} type="button" aria-pressed={sel === x.key} className={`wr-panel ${c} ${sel === x.key ? 'on' : ''}`} onClick={() => choose(x.key)}>
-                <span className="wr-panel-top"><span className="wr-kb-logo">{x.b === BRANDS[0] ? <img src="/brand/mark-dark.png" alt="" /> : 'SR'}</span><span><b>{x.b}</b><small>{CNAME[c]}</small></span><ChevronRight size={20} className="wr-panel-go" /></span>
+              <button key={x.key} type="button" aria-pressed={cur.key === x.key} className={`wr-panel ${c} ${cur.key === x.key ? 'on' : ''}`} onClick={() => choose(x.key)}>
+                <span className="wr-panel-top"><BrandMark b={x.b} /><span><b>{x.b}</b><small>{CNAME[c]}</small></span><em className="wr-panel-hint">{cur.key === x.key ? 'Open below' : 'Click for details'}</em><ChevronRight size={20} className="wr-panel-go" /></span>
                 {!d ? <span className="wr-panel-msg">{res.loading ? 'Loading…' : '—'}</span> : !d.connected ? <span className="wr-panel-msg">Not connected yet</span> : d.error ? <span className="wr-panel-msg bad">{d.error}</span> : (
                   <span className="wr-panel-nums">
-                    <span><small>Booked</small><b>{fmtNum(o.total?.count || 0)}</b></span>
-                    <span className="g"><small>Delivered</small><b>{fmtNum((o.delivered?.count || 0) + (o.partial?.count || 0))}</b></span>
-                    <span className="r"><small>Returned</small><b>{fmtNum(o.cancelled?.count || 0)}</b></span>
-                    <span className="b"><small>On the way</small><b>{fmtNum((o.pending?.count || 0) + (o.approval?.count || 0))}</b></span>
-                    <span className={`rr ${toneOf(rr)}`}><small>Return ratio</small><b>{pctText(rr)}</b></span>
+                    <span><small>Booked</small><b>{fmtNum(f.total)}</b></span>
+                    <span className="g"><small>Delivered</small><b>{fmtNum(f.delivered)}</b></span>
+                    <span className="r"><small>Returned</small><b>{fmtNum(f.returned)}</b></span>
+                    <span className="b"><small>On the way</small><b>{fmtNum(f.way + f.approval)}</b></span>
+                    <span className={`rr ${toneOf(f.rr)}`}><small>Return ratio</small><b>{pctText(f.rr)}</b></span>
                   </span>
                 )}
               </button>
@@ -125,9 +191,9 @@ function CourierBoard({ brands, from, to, ws }) {
         </div>
       ))}
       <div ref={detail} className="wr-anchor wr-detail">
-        <h3 className="wr-h3"><span className={cur.c === 'pathao' ? 'pa' : 'sf'}>{CNAME[cur.c]}</span>{cur.b} — details</h3>
-        <CourierResults courier={cur.c} brands={[cur.b]} from={from} to={to} />
-        <ParcelList key={cur.key} courier={CNAME[cur.c]} brands={[cur.b]} from={from} to={to} ws={ws} />
+        <div className="wr-dtabs" role="tablist" aria-label="Courier and brand">{panels.map(x => <button key={x.key} type="button" role="tab" aria-selected={cur.key === x.key} className={`${x.c} ${cur.key === x.key ? 'on' : ''}`} onClick={() => choose(x.key, false)}><i />{CNAME[x.c]} · {x.b}</button>)}</div>
+        <CourierResults courier={cur.c} brands={[cur.b]} from={from} to={to} onNow={cur.c === 'steadfast' ? openNow : undefined} />
+        <div ref={listAt} className="wr-anchor"><ParcelList key={cur.key} courier={cur.c} brands={[cur.b]} from={from} to={to} ws={ws} now={now} setNow={setNow} /></div>
         <CourierDaily courier={cur.c} brands={[cur.b]} from={from} to={to} />
       </div>
     </>
@@ -135,19 +201,21 @@ function CourierBoard({ brands, from, to, ws }) {
 }
 
 // Every parcel with its order number; a click shows what was in the order
-const PSTATUS = { delivered: ['Delivered', 'green'], partial: ['Partial', 'amber'], cancelled: ['Returned / cancelled', 'red'], way: ['On the way', 'blue'], approval: ['Waiting approval', 'gray'], review: ['In review', 'gray'] };
-const groupOf = (s) => (/approval_pending$/.test(s) ? 'approval' : s === 'delivered' ? 'delivered' : s === 'partial_delivered' ? 'partial' : s === 'cancelled' || s === 'pickup_cancelled' ? 'cancelled' : s === 'in_review' ? 'review' : 'way');
+const PSTATUS = { delivered: ['Delivered', 'green'], partial: ['Partial', 'amber'], cancelled: ['Returned', 'red'], way: ['On the way', 'blue'], approval: ['Waiting approval', 'gray'], review: ['In review', 'gray'] };
+const groupOf = (s, sf) => (/approval_pending$/.test(s) ? 'approval' : s === 'delivered' ? 'delivered' : s === 'partial_delivered' ? (sf ? 'cancelled' : 'partial') : s === 'cancelled' || s === 'pickup_cancelled' ? 'cancelled' : s === 'in_review' ? 'review' : 'way');
 const invKey = (v) => normCode(v).replace(/^#/, '');
-function ParcelList({ brands, from, to, ws, courier = null }) {
+function ParcelList({ brands, from, to, ws, courier = null, now = null, setNow = () => {} }) {
   const long = daysIn(from, to) > 62;
   const res = useCourier(long ? null : `from=${from}&to=${to}&list=1`);
   const [st, setSt] = useState('all');
-  const [pick, setCour] = useState('all');
-  const cour = courier || pick;
+  const [pickC, setCour] = useState('all');
+  const cour = courier ? CNAME[courier] : pickC;
+  const sfOnly = cour === 'SteadFast';
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(null);
   const [shown, setShown] = useState(50);
-  useEffect(() => { setShown(50); setOpen(null); }, [st, cour, q, from, to]);
+  useEffect(() => { setShown(50); setOpen(null); }, [st, cour, q, from, to, now]);
+  useEffect(() => { if (now) setSt('all'); }, [now]);
   // Orders entered in the ERP, by brand and order number
   const orders = useMemo(() => {
     const m = {};
@@ -160,26 +228,32 @@ function ParcelList({ brands, from, to, ws, courier = null }) {
     }));
     return m;
   }, [ws]);
-  const every = brands.flatMap(b => [...(res.data?.list?.[b]?.parcels || []), ...(res.data?.pathao?.[b]?.parcels || [])].map(p => ({ ...p, courier: p.courier || 'SteadFast', group: groupOf(p.status), order: orders[`${b}|${invKey(p.invoice)}`] })));
-  const all = every.filter(p => cour === 'all' || p.courier === cour);
+  const every = brands.flatMap(b => [...(res.data?.list?.[b]?.parcels || []), ...(res.data?.pathao?.[b]?.parcels || [])].map(p => { const c = p.courier || 'SteadFast'; return { ...p, courier: c, group: groupOf(p.status, c === 'SteadFast'), charged: c === 'SteadFast' && /^partial_delivered/.test(p.status), order: orders[`${b}|${invKey(p.invoice)}`] }; }));
+  const all = every.filter(p => (cour === 'all' || p.courier === cour) && (!now || p.state === now));
   const counts = all.reduce((a, p) => { a[p.group] = (a[p.group] || 0) + 1; return a; }, {});
   const s = normCode(q);
   const list = all.filter(p => (st === 'all' || p.group === st) && (!s || invKey(p.invoice).includes(s) || p.cid.includes(s) || normCode(p.tracking).includes(s) || (p.order?.items || []).some(i => i.code.includes(s)) || normCode(p.items || '').includes(s)));
   const missing = brands.filter(b => res.data?.list?.[b] && !res.data.list[b].connected).map(b => `${b} (SteadFast)`).concat(brands.filter(b => res.data?.pathao?.[b] && !res.data.pathao[b].connected).map(b => `${b} (Pathao)`));
   const pcsOf = (p) => (p.order ? p.order.items.reduce((a, i) => a + i.qty, 0) : null);
+  const label = (p) => (p.charged ? 'Returned, charge paid' : PSTATUS[p.group][0]);
+  const chips = Object.entries(PSTATUS).filter(([k]) => !(sfOnly && k === 'partial'));
+  const excel = () => downloadCsv(`${courier ? CNAME[courier] : 'couriers'}-${brands.length > 1 ? 'both' : brands[0]}-orders-${from}-to-${to}.csv`.replace(/[^\w.-]+/g, '-'), ['Order ID', 'Brand', 'Courier', 'Consignment', 'Tracking', 'Booked', 'Status', 'Right now', 'COD (Tk)', 'Pieces', 'Products'],
+    list.map(p => [p.invoice, p.brand, p.courier, p.cid, p.tracking, p.booked, label(p), NOW[p.state] || '', p.cod, pcsOf(p) ?? '', p.order ? p.order.items.map(i => `${i.code} ${Object.entries(i.sizes).map(([z, v]) => `${sizeLabel(z)}×${v}`).join(' ')}`).join('; ') : '']));
   return (
     <Card>
-      <SectionHead icon={ClipboardList} title="Orders and parcels" sub={`Every ${courier || 'SteadFast and Pathao'} parcel of this period with its order number. Click a row to see what was in the order.`} right={<div className="search-box"><Search size={15} /><input className="input" placeholder="Order ID, consignment or code…" value={q} onChange={e => setQ(e.target.value)} /></div>} />
+      <SectionHead icon={ClipboardList} title={`Orders and parcels${courier ? ` — ${CNAME[courier]}, ${brands.join(' and ')}` : ''}`} sub={courier ? `Only ${CNAME[courier]} parcels of ${brands.join(' and ')}. Click a row to see what was in the order.` : 'Every SteadFast and Pathao parcel of this period with its order number. Click a row to see what was in the order.'} right={<div className="wr-list-acts"><div className="search-box"><Search size={15} /><input className="input" placeholder="Order ID, consignment or code…" value={q} onChange={e => setQ(e.target.value)} /></div><button type="button" className="btn btn-ghost btn-sm" disabled={!list.length} onClick={excel}><Download size={15} /> Excel</button></div>} />
       {long ? <div className="x-empty">Choose 62 days or fewer to list every parcel</div> : res.failed ? <div className="x-empty">The couriers could not be read right now</div> : res.loading && !res.data ? <div className="x-empty">Loading the parcels…</div> : (
         <>
+          {now && <div className="wr-now-on"><span>Right now: <b>{NOW[now]}</b> — {fmtNum(all.length)} orders</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => setNow(null)}><X size={15} /> Show all orders</button></div>}
           {!courier && <div className="w-chips wr-chan">{[['all', 'All couriers'], ['SteadFast', 'SteadFast'], ['Pathao', 'Pathao']].map(([k, l]) => <button key={k} type="button" aria-pressed={cour === k} className={`x-chip wr-cchip ${k} ${cour === k ? 'on' : ''}`} onClick={() => setCour(k)}>{l} <b>{fmtNum(k === 'all' ? every.length : every.filter(p => p.courier === k).length)}</b></button>)}</div>}
-          <div className="w-chips wr-chan">{[['all', 'All', null], ...Object.entries(PSTATUS).map(([k, [l, t]]) => [k, l, t])].map(([k, l, t]) => <button key={k} type="button" aria-pressed={st === k} className={`x-chip ${st === k ? 'on' : ''}`} onClick={() => setSt(k)}>{t && <i className={`wr-dot ${t}`} />}{l} <b>{fmtNum(k === 'all' ? all.length : counts[k] || 0)}</b></button>)}</div>
+          <div className="w-chips wr-chan">{[['all', 'All', null], ...chips.map(([k, [l, t]]) => [k, l, t])].map(([k, l, t]) => <button key={k} type="button" aria-pressed={st === k} className={`x-chip ${st === k ? 'on' : ''}`} onClick={() => setSt(k)}>{t && <i className={`wr-dot ${t}`} />}{l} <b>{fmtNum(k === 'all' ? all.length : counts[k] || 0)}</b></button>)}</div>
+          {cour !== 'Pathao' && <p className="wr-fine">Parcels still on the way are always listed. A finished parcel (delivered or returned) is listed from 21 Dec 2026 on, when SteadFast started sending each change to the ERP.</p>}
           {missing.length > 0 && <div className="wr-note"><AlertTriangle size={17} /><span>Not connected yet: {missing.join(', ')}</span></div>}
           <div className="table-wrap w-full"><table className="erp-table wr-parcels"><thead><tr><th /><th>Order ID</th>{brands.length > 1 && <th>Brand</th>}{!courier && <th>Courier</th>}<th>Consignment</th><th>Booked</th><th>Status</th><th className="num">COD</th><th className="num">Pieces</th><th>Products</th></tr></thead>
             <tbody>{list.length === 0 ? <tr><td colSpan={10} className="empty">{all.length ? 'No parcel matches' : 'No parcel in this period yet'}</td></tr> : list.slice(0, shown).map(p => {
               const key = `${p.brand}|${p.cid}`;
               const on = open === key;
-              const [label, tone] = PSTATUS[p.group];
+              const tone = PSTATUS[p.group][1];
               return (
                 <React.Fragment key={key}>
                   <tr className={`w-row ${on ? 'open' : ''}`} tabIndex={0} aria-expanded={on} onClick={() => setOpen(on ? null : key)} onKeyDown={e => { if (e.key === 'Enter') setOpen(on ? null : key); }}>
@@ -189,7 +263,7 @@ function ParcelList({ brands, from, to, ws, courier = null }) {
                     {!courier && <td><span className={`wr-cour-tag ${p.courier}`}>{p.courier}</span></td>}
                     <td className="w-muted">{p.cid}{p.tracking ? <small className="w-sub">{p.tracking}</small> : null}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{p.booked ? day(p.booked) : '—'}</td>
-                    <td><span className={`wr-badge ${tone}`}>{label}</span>{p.state === 'return_requests' && <span className="wr-badge red soft">Return requested</span>}</td>
+                    <td><span className={`wr-badge ${tone}`}>{label(p)}</span>{p.state === 'return_requests' && <span className="wr-badge red soft">Return requested</span>}{p.state === 'cod_processing' && <span className="wr-badge green soft">Money on the way</span>}</td>
                     <td className="num">{money(p.cod)}</td>
                     <td className="num"><b>{pcsOf(p) ?? '—'}</b></td>
                     <td className="wr-prod">{p.order ? p.order.items.map(i => i.code).join(', ') : p.items || <span className="w-muted">Not in the ERP</span>}</td>
@@ -210,36 +284,44 @@ function ParcelList({ brands, from, to, ws, courier = null }) {
   );
 }
 
-// SteadFast, day by day: booked, delivered, partial, returned and the return ratio
+// One courier, day by day: booked, delivered, returned and the return ratio, with Excel and print
 function CourierDaily({ brands, from, to, courier = 'steadfast' }) {
-  const [res, setRes] = useState({ loading: true });
+  const { currentUser } = useERP();
   const long = daysIn(from, to) > 31;
-  useEffect(() => {
-    if (long) return undefined;
-    let live = true;
-    setRes({ loading: true });
-    fetch(`/api/courier?from=${from}&to=${to}&daily=1`).then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then(j => { if (live) setRes({ data: courier === 'pathao' ? j.pathao : j.daily }); }).catch(() => { if (live) setRes({ failed: true }); });
-    return () => { live = false; };
-  }, [from, to, long, courier]);
-  const n = (d, k) => d.outcomes[k]?.count || 0;
+  const res = useCourier(long ? null : `from=${from}&to=${to}&daily=1`);
+  const sf = courier === 'steadfast';
+  const head = ['Date', 'Booked', 'Delivered', 'Returned', ...(sf ? ['Of them, paid delivery charge'] : []), 'On the way', 'Return ratio'];
+  const line = (o) => { const f = figs(o, courier); return [f.total, f.delivered, f.returned, ...(sf ? [f.charged] : []), f.way + f.approval, f.rr]; };
+  const of = (b) => {
+    const x = (sf ? res.data?.daily : res.data?.pathao)?.[b];
+    const days = [...(x?.days || [])].sort((a, c) => c.date.localeCompare(a.date));
+    return { x, days: days.map(d => ({ date: d.date, v: line(d.outcomes) })), total: line(addOutcomes(days.map(d => d.outcomes))) };
+  };
+  const pct = (v) => (v === null ? '' : `${v}%`);
+  const excel = (b) => { const { days, total } = of(b); downloadCsv(`${CNAME[courier]}-${b}-day-by-day-${from}-to-${to}.csv`.replace(/[^\w.-]+/g, '-'), head, [...days.map(d => [d.date, ...d.v.slice(0, -1), pct(d.v[d.v.length - 1])]), ['Total', ...total.slice(0, -1), pct(total[total.length - 1])]]); };
+  const paper = (b) => {
+    const { days, total } = of(b);
+    const cells = (v) => [...v.slice(0, -1).map(fmtNum), pctText(v[v.length - 1])];
+    printPage(reportPage({
+      title: `${CNAME[courier]} — ${b}`, period: `${day(from, true)} – ${day(to, true)}`, logo: b === BRANDS[1] ? '' : `${window.location.origin}/brand/logo-dark.png`, made: `Printed ${stamp()} by ${currentUser.name}`,
+      summary: [['Booked', fmtNum(total[0])], ['Delivered', fmtNum(total[1])], ['Returned', fmtNum(total[2])], ['Return ratio', pctText(total[total.length - 1])]],
+      tables: [{ title: 'Day by day', head, rows: days.map(d => ({ cells: [`${day(d.date)} ${weekday(d.date)}`, ...cells(d.v)] })), foot: ['Total', ...cells(total)] }],
+    }));
+  };
+  const z = (v) => (v ? fmtNum(v) : '·');
   return (
     <Card>
-      <SectionHead icon={CalendarDays} title="Day by day" sub="Parcels counted on the day they were booked. Return ratio = returned ÷ parcels that are finished (delivered, partial or returned)." />
+      <SectionHead icon={CalendarDays} title="Day by day" sub={`Parcels counted on the day they were booked. Return ratio = returned ÷ finished parcels (delivered + returned).${sf ? ' A parcel where the customer paid only the delivery charge counts as returned.' : ''}`} />
       {long ? <div className="x-empty">Choose 31 days or fewer to see every day</div> : res.failed ? <div className="x-empty">{CNAME[courier]} could not be read right now</div> : (
         <div className="wr-sf one">{brands.map(b => {
-          const x = res.data?.[b];
-          const days = x?.days || [];
-          const sum = (k) => days.reduce((a, d) => a + n(d, k), 0);
-          const row = (cells, key, cls) => <tr key={key} className={cls}>{cells.map((c, i) => <td key={i} className={i ? 'num' : ''} style={i ? undefined : { whiteSpace: 'nowrap' }}>{c}</td>)}</tr>;
-          const z = (v) => (v ? fmtNum(v) : '·');
-          const cells = (label, get) => { const done = get('delivered') + get('partial') + get('cancelled'); const rr = ratio(get('cancelled'), done); return [label, <b key="t">{z(get('total'))}</b>, z(get('delivered')), z(get('partial')), z(get('cancelled')), z(get('pending') + get('approval')), <b key="r" className={`wr-${toneOf(rr)}`}>{get('total') ? pctText(rr) : ''}</b>]; };
+          const { x, days, total } = of(b);
           return (
             <div key={b} className="wr-sf-brand">
-              <div className="wr-sf-head"><b>{b}</b></div>
+              <div className="wr-sf-head"><b>{b}</b>{x?.connected && !x.error && days.length > 0 && <span className="wr-mini-acts"><button type="button" onClick={() => paper(b)}><Printer size={15} /> Print / PDF</button><button type="button" onClick={() => excel(b)}><Download size={15} /> Excel</button></span>}</div>
               {!x ? <div className="w-muted">{res.loading ? 'Loading…' : '—'}</div> : !x.connected ? <div className="wr-sf-off">Not connected yet</div> : x.error ? <div className="wr-sf-off bad">{x.error}</div> : (
-                <div className="table-wrap wr-days"><table className="erp-table"><thead><tr><th>Date</th><th className="num">Booked</th><th className="num">Delivered</th><th className="num">Partial</th><th className="num">Returned</th><th className="num">On the way</th><th className="num">Return ratio</th></tr></thead>
-                  <tbody>{days.map(d => row(cells(<><b>{day(d.date)}</b> <span className="w-muted">{weekday(d.date)}</span>{n(d, 'total') ? '' : <span className="w-muted"> — nothing booked</span>}</>, k => n(d, k)), d.date, n(d, 'total') ? '' : 'wr-zero'))}</tbody>
-                  <tfoot>{row(cells('Total', sum), 'total')}</tfoot></table></div>
+                <div className="table-wrap wr-days"><table className="erp-table"><thead><tr>{head.map((h, i) => <th key={h} className={i ? 'num' : ''}>{h}</th>)}</tr></thead>
+                  <tbody>{days.map(d => { const rr = d.v[d.v.length - 1]; return <tr key={d.date} className={d.v[0] ? '' : 'wr-zero'}><td style={{ whiteSpace: 'nowrap' }}><b>{day(d.date)}</b> <span className="w-muted">{weekday(d.date)}</span>{d.v[0] ? '' : <span className="w-muted"> — nothing booked</span>}</td>{d.v.slice(0, -1).map((v, i) => <td key={i} className="num">{i ? z(v) : <b>{z(v)}</b>}</td>)}<td className="num"><b className={`wr-${toneOf(rr)}`}>{d.v[0] ? pctText(rr) : ''}</b></td></tr>; })}</tbody>
+                  <tfoot><tr><td>Total</td>{total.slice(0, -1).map((v, i) => <td key={i} className="num">{fmtNum(v)}</td>)}<td className="num"><b className={`wr-${toneOf(total[total.length - 1])}`}>{pctText(total[total.length - 1])}</b></td></tr></tfoot></table></div>
               )}
             </div>
           );
@@ -250,24 +332,58 @@ function CourierDaily({ brands, from, to, courier = 'steadfast' }) {
 }
 
 
-// Which categories and codes sold most online in the period
+// Which categories and codes sold most online in the period; a category opens its codes, a code opens its sizes
 function BestSellers({ r, ws, name, sortBy, setSortBy }) {
   const [cat, setCat] = useState('all');
   const [shown, setShown] = useState(50);
+  const [open, setOpen] = useState(null);
+  const codesAt = useRef(null);
+  useEffect(() => { setOpen(null); }, [cat]);
   const val = (x) => (sortBy === 'taka' ? x.online.value - x.back.value : x.online.qty - x.back.qty);
   const sold = r.rows.filter(x => x.online.qty);
   const cats = Object.values(sold.reduce((a, x) => { const k = name(x); const c = a[k] = a[k] || { name: k, qty: 0, back: 0, value: 0, codes: [] }; c.qty += x.online.qty; c.back += x.back.qty; c.value += x.online.value - x.back.value; c.codes.push(x); return a; }, {}))
     .map(c => ({ ...c, net: sortBy === 'taka' ? c.value : c.qty - c.back, top: [...c.codes].sort((a, b) => val(b) - val(a))[0] })).sort((a, b) => b.net - a.net);
   const totalNet = cats.reduce((a, c) => a + c.net, 0);
   const list = sold.filter(x => cat === 'all' || name(x) === cat).sort((a, b) => val(b) - val(a) || b.online.qty - a.online.qty);
+  const base = ws[0].baseSizes;
   const size = (x) => { const e = Object.entries(x.online.sizes).sort((a, b) => b[1] - a[1])[0]; return e ? `${sizeLabel(e[0])} (${fmtNum(e[1])})` : '—'; };
   const show = (v) => (sortBy === 'taka' ? money(v) : `${fmtNum(v)} pcs`);
+  const stockOf = (x) => ws.find(w => w.brand === x.brand)?.byCode[x.code];
+  // Size by size for one code, or for every code of the chosen category together
+  const sizesOf = (rows) => {
+    const s = {};
+    rows.forEach(x => {
+      const st = stockOf(x)?.sizes || {};
+      [...Object.keys(x.online.sizes), ...Object.keys(x.back.sizes), ...Object.keys(st)].forEach(z => { s[z] = s[z] || { sold: 0, back: 0, stock: 0 }; });
+      Object.entries(x.online.sizes).forEach(([z, v]) => { s[z].sold += v; });
+      Object.entries(x.back.sizes).forEach(([z, v]) => { s[z].back += v; });
+      Object.entries(st).forEach(([z, v]) => { s[z].stock += Number(v?.stock) || 0; });
+    });
+    return sortSizes(Object.keys(s), base).map(z => ({ z, ...s[z] })).filter(v => v.sold || v.back || v.stock);
+  };
+  const SizeGrid = ({ rows }) => {
+    const s = sizesOf(rows);
+    const top = Math.max(1, ...s.map(v => v.sold));
+    return s.length === 0 ? <p className="w-muted">No size entered</p> : (
+      <div className="wr-szgrid">{s.map(v => (
+        <div key={v.z} className={v.sold === top && v.sold ? 'best' : ''}>
+          <b>{sizeLabel(v.z)}</b>
+          <span className="wr-szbar"><i style={{ width: `${(v.sold / top) * 100}%` }} /></span>
+          <span><small>Sold</small><strong>{fmtNum(v.sold)}</strong></span>
+          <span><small>Returned</small><strong className={v.back ? 'r' : 'z'}>{v.back ? fmtNum(v.back) : '·'}</strong></span>
+          <span><small>In stock</small><strong className={v.stock ? '' : 'r'}>{fmtNum(v.stock)}</strong></span>
+        </div>
+      ))}</div>
+    );
+  };
+  const pickCat = (c) => { setCat(cat === c ? 'all' : c); setShown(50); if (cat !== c) requestAnimationFrame(() => codesAt.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+  const chosen = cats.find(c => c.name === cat);
   return (
     <>
       <Card>
-        <SectionHead icon={Shirt} title="Categories" sub={sortBy === 'taka' ? 'Online sale minus returns, in taka' : 'Pieces sold online, minus returns'} right={<div className="w-chips">{[['pcs', 'By pieces'], ['taka', 'By taka']].map(([k, l]) => <button key={k} type="button" aria-pressed={sortBy === k} className={`x-chip ${sortBy === k ? 'on' : ''}`} onClick={() => setSortBy(k)}>{l}</button>)}</div>} />
+        <SectionHead icon={Shirt} title="Categories" sub={`${sortBy === 'taka' ? 'Online sale minus returns, in taka' : 'Pieces sold online (website and courier orders), minus returns'}. Click a category to see its codes and sizes.`} right={<div className="w-chips">{[['pcs', 'By pieces'], ['taka', 'By taka']].map(([k, l]) => <button key={k} type="button" aria-pressed={sortBy === k} className={`x-chip ${sortBy === k ? 'on' : ''}`} onClick={() => setSortBy(k)}>{l}</button>)}</div>} />
         {cats.length === 0 ? <div className="x-empty">No online sale in this period</div> : <div className="wr-rank">{cats.map((c, i) => (
-          <button key={c.name} type="button" aria-pressed={cat === c.name} className={cat === c.name ? 'on' : ''} onClick={() => { setCat(cat === c.name ? 'all' : c.name); setShown(50); }}>
+          <button key={c.name} type="button" aria-pressed={cat === c.name} className={cat === c.name ? 'on' : ''} onClick={() => pickCat(c.name)}>
             <span className="wr-rank-no">{i + 1}</span>
             <span className="wr-rank-name"><b>{c.name}</b><small>Top code {c.top.code} • {codesText(c.codes.length)}{c.back ? ` • ${fmtNum(c.back)} returned` : ''}</small></span>
             <span className="wr-rank-bar"><i style={{ width: `${totalNet > 0 ? Math.max(2, (c.net / totalNet) * 100) : 0}%` }} /></span>
@@ -275,13 +391,94 @@ function BestSellers({ r, ws, name, sortBy, setSortBy }) {
           </button>
         ))}</div>}
       </Card>
+      <div ref={codesAt} className="wr-anchor">
+        {chosen && <Card>
+          <SectionHead icon={Shirt} title={`${cat}: sizes`} sub={`Every code of ${cat} together • ${fmtNum(chosen.qty)} sold • ${fmtNum(chosen.back)} returned`} right={<button type="button" className="btn btn-ghost btn-sm" onClick={() => setCat('all')}><X size={15} /> All categories</button>} />
+          <SizeGrid rows={chosen.codes} />
+        </Card>}
+        <Card>
+          <SectionHead icon={Banknote} title={cat === 'all' ? 'Codes, best first' : `${cat}: codes, best first`} sub="Click a code to see it size by size" />
+          <div className="table-wrap w-full"><table className="erp-table w-stock wr-best"><thead><tr><th /><th className="num">#</th><th>Code</th><th>Category</th><th className="num">Sold</th><th className="num">Returned</th><th className="num">Net pieces</th><th className="num">Net sale</th><th>Best size</th><th className="num">In stock now</th></tr></thead>
+            <tbody>{list.length === 0 ? <tr><td colSpan={10} className="empty">No online sale in this period</td></tr> : list.slice(0, shown).map((x, i) => {
+              const on = open === x.key;
+              return (
+                <React.Fragment key={x.key}>
+                  <tr className={`w-row ${on ? 'open' : ''}`} tabIndex={0} aria-expanded={on} onClick={() => setOpen(on ? null : x.key)} onKeyDown={e => { if (e.key === 'Enter') setOpen(on ? null : x.key); }}>
+                    <td className="wr-chev"><ChevronRight size={16} /></td><td className="num"><span className={`wr-medal m${i + 1}`}>{i + 1}</span></td><td className="w-codecell">{x.code}</td><td>{name(x)}</td><td className="num">{fmtNum(x.online.qty)}</td><td className="num">{x.back.qty ? fmtNum(x.back.qty) : '·'}</td><td className="num w-total">{fmtNum(x.online.qty - x.back.qty)}</td><td className="num"><b>{money(x.online.value - x.back.value)}</b></td><td>{size(x)}</td><td className="num">{fmtNum(stockOf(x)?.stock || 0)}</td>
+                  </tr>
+                  {on && <tr className="wr-open"><td colSpan={10}><SizeGrid rows={[x]} /></td></tr>}
+                </React.Fragment>
+              );
+            })}</tbody></table></div>
+          {list.length > shown && <button type="button" className="btn btn-ghost w-more" onClick={() => setShown(shown + 50)}>Show 50 more, {fmtNum(list.length - shown)} left</button>}
+        </Card>
+      </div>
+    </>
+  );
+}
+
+// The warehouse's count and the courier's count of the same day, side by side, so a missing parcel shows at once
+const CHECK_COURIERS = ['SteadFast', 'Pathao'];
+function CourierCheck({ ws, from, to }) {
+  const { getRecords, addRecord, updateRecord, deleteRecord, workDate, todayStr, currentUser, notify } = useERP();
+  const brands = ws.map(w => w.brand);
+  const got = getRecords('wh_cour_rcv');
+  const [f, setF] = useState({ date: workDate, brand: brands[0], courier: CHECK_COURIERS[0], qty: '', note: '' });
+  const [busy, setBusy] = useState(false);
+  const formAt = useRef(null);
+  useEffect(() => { setF(x => ({ ...x, brand: brands.includes(x.brand) ? x.brand : brands[0] })); }, [brands.join('|')]); // eslint-disable-line
+  const sent = {};
+  ws.forEach(w => courierSplit([w], from, to, 'day').rows.forEach(r => Object.entries(r.by).forEach(([c, v]) => { if (c) sent[`${r.key}|${w.brand}|${c}`] = v; })));
+  const rcv = {};
+  got.forEach(g => { if (g.date >= from && g.date <= to && brands.includes(g.brand)) rcv[`${g.date}|${g.brand}|${g.courier}`] = g; });
+  const rows = [...new Set([...Object.keys(sent), ...Object.keys(rcv)])].sort((a, b) => b.localeCompare(a)).map(k => {
+    const [date, brand, courier] = k.split('|');
+    const s = sent[k]; const r = rcv[k];
+    const gap = r ? Number(r.qty) - (s?.qty || 0) : null;
+    const state = !r ? ['Courier count not entered', 'gray'] : gap === 0 ? ['Matches ✓', 'green'] : gap < 0 ? [`${fmtNum(-gap)} pcs missing at the courier`, 'red'] : [`${fmtNum(gap)} pcs more at the courier`, 'amber'];
+    return { k, date, brand, courier, s, r, gap, state };
+  });
+  const tally = rows.reduce((a, x) => { a[x.state[1]] = (a[x.state[1]] || 0) + 1; return a; }, {});
+  const ex = got.find(g => g.date === f.date && g.brand === f.brand && g.courier === f.courier);
+  const whSent = sent[`${f.date}|${f.brand}|${f.courier}`]?.qty || 0;
+  const save = async (e) => {
+    e.preventDefault();
+    const qty = Number(f.qty);
+    if (f.qty === '' || !Number.isInteger(qty) || qty < 0) { notify('Write how many pieces the courier received'); return; }
+    setBusy(true);
+    const rec = { date: f.date, brand: f.brand, courier: f.courier, qty, note: f.note.trim(), by: currentUser.name, at: new Date().toISOString() };
+    const ok = ex ? await updateRecord(ex._id, rec) : await addRecord('wh_cour_rcv', rec);
+    setBusy(false);
+    if (ok) { notify(ex ? 'Updated ✓' : 'Saved ✓', 'ok'); setF({ ...f, qty: '', note: '' }); }
+  };
+  const excel = () => downloadCsv(`courier-check-${from}-to-${to}.csv`, ['Date', 'Brand', 'Courier', 'Warehouse sent (pcs)', 'Orders', 'Courier received (pcs)', 'Gap', 'Status', 'Entered by', 'Note'], rows.map(x => [x.date, x.brand, x.courier, x.s?.qty || 0, x.s?.orders || 0, x.r ? x.r.qty : '', x.gap ?? '', x.state[0], x.r?.by || '', x.r?.note || '']));
+  return (
+    <>
+      <div className="wr-check">
+        <Card>
+          <SectionHead icon={PackageCheck} title="Warehouse" sub="Counted by itself from the online orders given out" />
+          <p className="wr-check-big"><b>{fmtNum(rows.reduce((a, x) => a + (x.s?.qty || 0), 0))}</b> pcs given to couriers in this period</p>
+          <p className="w-muted">Every order entered on the Stock page with its courier is counted here on its day.</p>
+        </Card>
+        <Card>
+          <SectionHead icon={Truck} title="Courier" sub="Enter what the courier says it received" />
+          <form ref={formAt} className="wr-check-form" onSubmit={save}>
+            <label><span>Date</span><input type="date" className="input" max={todayStr} value={f.date} onChange={e => e.target.value && setF({ ...f, date: e.target.value })} /></label>
+            {brands.length > 1 && <label><span>Brand</span><select className="input" value={f.brand} onChange={e => setF({ ...f, brand: e.target.value })}>{brands.map(b => <option key={b}>{b}</option>)}</select></label>}
+            <label><span>Courier</span><select className="input" value={f.courier} onChange={e => setF({ ...f, courier: e.target.value })}>{CHECK_COURIERS.map(c => <option key={c}>{c}</option>)}</select></label>
+            <label><span>Pieces received</span><input type="number" min="0" step="1" inputMode="numeric" className="input" placeholder={ex ? String(ex.qty) : '0'} value={f.qty} onChange={e => setF({ ...f, qty: e.target.value })} /></label>
+            <label className="wide"><span>Note</span><input className="input" placeholder="Optional" value={f.note} onChange={e => setF({ ...f, note: e.target.value })} /></label>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{ex ? 'Update' : 'Save'}</button>
+          </form>
+          <p className="wr-check-hint">Warehouse gave {f.courier} <b>{fmtNum(whSent)} pcs</b> for {f.brand} on {day(f.date, true)}.{ex ? ` Already entered: ${fmtNum(ex.qty)} pcs by ${ex.by}.` : ''}</p>
+        </Card>
+      </div>
       <Card>
-        <SectionHead icon={Banknote} title={cat === 'all' ? 'Codes, best first' : `${cat}: codes, best first`} sub={cat === 'all' ? 'Click a category above to see only its codes' : 'Click the category again to see all codes'} />
-        <div className="table-wrap w-full"><table className="erp-table w-stock wr-best"><thead><tr><th className="num">#</th><th>Code</th><th>Category</th><th className="num">Sold</th><th className="num">Returned</th><th className="num">Net pieces</th><th className="num">Net sale</th><th>Best size</th><th className="num">In stock now</th></tr></thead>
-          <tbody>{list.length === 0 ? <tr><td colSpan={9} className="empty">No online sale in this period</td></tr> : list.slice(0, shown).map((x, i) => (
-            <tr key={x.key}><td className="num"><span className={`wr-medal m${i + 1}`}>{i + 1}</span></td><td className="w-codecell">{x.code}</td><td>{name(x)}</td><td className="num">{fmtNum(x.online.qty)}</td><td className="num">{x.back.qty ? fmtNum(x.back.qty) : '·'}</td><td className="num w-total">{fmtNum(x.online.qty - x.back.qty)}</td><td className="num"><b>{money(x.online.value - x.back.value)}</b></td><td>{size(x)}</td><td className="num">{fmtNum(ws.find(w => w.brand === x.brand)?.byCode[x.code]?.stock || 0)}</td></tr>
-          ))}</tbody></table></div>
-        {list.length > shown && <button type="button" className="btn btn-ghost w-more" onClick={() => setShown(shown + 50)}>Show 50 more, {fmtNum(list.length - shown)} left</button>}
+        <SectionHead icon={CalendarDays} title="Warehouse and courier, day by day" sub={`${fmtNum(tally.green || 0)} match • ${fmtNum((tally.red || 0) + (tally.amber || 0))} with a gap • ${fmtNum(tally.gray || 0)} not entered yet`} right={<button type="button" className="btn btn-ghost btn-sm" disabled={!rows.length} onClick={excel}><Download size={15} /> Excel</button>} />
+        {rows.length === 0 ? <div className="x-empty">Nothing given to a courier in this period</div> : (
+          <div className="table-wrap wr-days"><table className="erp-table"><thead><tr><th>Date</th>{brands.length > 1 && <th>Brand</th>}<th>Courier</th><th className="num">Warehouse sent</th><th className="num">Courier received</th><th className="num">Gap</th><th>Status</th><th>Note</th>{currentUser.isBoss && <th />}</tr></thead>
+            <tbody>{rows.map(x => <tr key={x.k} className={x.state[1] === 'red' ? 'wr-gap' : ''}><td style={{ whiteSpace: 'nowrap' }}><b>{day(x.date)}</b> <span className="w-muted">{weekday(x.date)}</span></td>{brands.length > 1 && <td>{x.brand}</td>}<td><span className={`wr-cour-tag ${x.courier}`}>{x.courier}</span></td><td className="num"><b>{fmtNum(x.s?.qty || 0)}</b> <small className="w-muted">({plural(x.s?.orders || 0, 'order', 'orders')})</small></td><td className="num">{x.r ? <b>{fmtNum(x.r.qty)}</b> : <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setF({ ...f, date: x.date, brand: x.brand, courier: CHECK_COURIERS.includes(x.courier) ? x.courier : f.courier }); formAt.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => formAt.current?.querySelector('input[type=number]')?.focus(), 400); }}>Enter</button>}</td><td className="num">{x.gap === null ? '·' : <b className={x.gap < 0 ? 'wr-bad' : x.gap > 0 ? 'wr-warn' : 'wr-good'}>{x.gap > 0 ? '+' : ''}{fmtNum(x.gap)}</b>}</td><td><span className={`wr-badge ${x.state[1]}`}>{x.state[0]}</span></td><td className="w-muted">{x.r ? `${x.r.note ? `${x.r.note} • ` : ''}${x.r.by}` : ''}</td>{currentUser.isBoss && <td>{x.r && <button type="button" className="x-icon-btn red" title="Delete the courier count (Boss only)" aria-label="Delete the courier count" onClick={() => deleteRecord(x.r._id)}><Trash2 size={14} /></button>}</td>}</tr>)}</tbody></table></div>
+        )}
       </Card>
     </>
   );
@@ -324,9 +521,10 @@ export function WarehouseReport({ view = 'overview', onView = () => {} }) {
   const { workDate, todayStr, currentUser } = useERP();
   const all = useWarehouse();
   const [brand, setBrand] = useState(() => pick('swerp_rep_brand', v => (BRANDS.includes(v) ? v : 'all')));
-  const [kind, setKind] = useState(() => pick('swerp_rep_period', v => (PERIODS.some(p => p[0] === v && v !== 'custom') ? v : 'day')));
+  const [kind, setKind] = useState(() => pick('swerp_rep_period', v => (PERIODS.some(p => p[0] === v) ? v : 'day')));
   const [end, setEnd] = useState(workDate);
-  const [custom, setCustom] = useState({ from: addDays(workDate, -6), to: workDate });
+  const [custom, setCustomRaw] = useState(() => pick('swerp_rep_custom', v => { try { const c = JSON.parse(v); return /^\d{4}-\d\d-\d\d$/.test(c?.from) && /^\d{4}-\d\d-\d\d$/.test(c?.to) ? c : null; } catch { return null; } }) || { from: addDays(workDate, -6), to: workDate });
+  const setCustom = (c) => { setCustomRaw(c); keep('swerp_rep_custom', JSON.stringify(c)); };
   const [channel, setChannel] = useState('out');
   const [q, setQ] = useState('');
   const [shown, setShown] = useState(150);
@@ -341,6 +539,15 @@ export function WarehouseReport({ view = 'overview', onView = () => {} }) {
   const t = r.total;
   const inStock = ws.reduce((a, w) => a + w.rows.reduce((b, x) => b + x.stock, 0), 0);
   const period = kind === 'month' ? new Date(`${p.from}T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : p.from === p.to ? `${weekday(p.to)}, ${day(p.to, true)}` : `${day(p.from, p.from.slice(0, 4) !== p.to.slice(0, 4))} – ${day(p.to, true)}`;
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const q = `from=${p.from}&to=${p.to}`;
+      cxFetch(q).catch(() => {});
+      if (daysIn(p.from, p.to) <= 62) cxFetch(`${q}&list=1`).catch(() => {});
+      if (daysIn(p.from, p.to) <= 31) cxFetch(`${q}&daily=1`).catch(() => {});
+    }, view === 'courier' ? 0 : 800);
+    return () => clearTimeout(t);
+  }, [p.from, p.to]); // eslint-disable-line
   const step = (dir) => { if (kind === 'month') { const [y, m] = end.split('-').map(Number); const d = new Date(y, m - 1 + dir, 1); setEnd(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`); } else setEnd(addDays(end, dir * { day: 1, week: 7, half: 15 }[kind])); };
   const last = p.to >= todayStr;
   // Quick choices for the first and second half of the month
@@ -443,7 +650,7 @@ export function WarehouseReport({ view = 'overview', onView = () => {} }) {
 
       {view === 'courier' && <div className="wr-stack"><CourierBoard brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} ws={ws} /></div>}
       {view === 'sales' && <div className="wr-stack"><BestSellers r={r} ws={ws} name={name} sortBy={sortBy} setSortBy={setSortBy} /></div>}
-      {view === 'dispatch' && <div className="wr-stack"><CourierDispatch ws={ws} from={p.from} to={p.to} /></div>}
+      {view === 'dispatch' && <div className="wr-stack"><CourierCheck ws={ws} from={p.from} to={p.to} /><CourierDispatch ws={ws} from={p.from} to={p.to} /></div>}
       {view === 'overview' && <>
       {r.noPrice.length > 0 && <div className="wr-note"><AlertTriangle size={17} /><span>No price is set for <b>{r.noPrice.slice(0, 6).join(', ')}{r.noPrice.length > 6 ? ` and ${r.noPrice.length - 6} more` : ''}</b>, so their sale counts as ৳0. Set it with Edit on the Stock page and this report corrects itself.</span></div>}
 
@@ -535,7 +742,22 @@ export const REPORT_CSS = `
   .wr-panel-nums { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; } .wr-panel-nums > span { padding: 10px 10px; border-radius: 14px; background: #F6F8FB; } .wr-panel-nums small { display: block; font-size: 11.5px; color: #5B6B80; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .wr-panel-nums b { display: block; font-family: var(--font-num); font-size: 20px; color: var(--text-strong); }
   .wr-panel-nums .g b { color: #15803D; } .wr-panel-nums .r b { color: #C0262D; } .wr-panel-nums .b b { color: #1D4ED8; } .wr-panel-nums .rr { background: #fff; border: 1.5px dashed #CBD5E1; } .wr-panel-nums .rr.good b { color: #15803D; } .wr-panel-nums .rr.warn b { color: #9A5B05; } .wr-panel-nums .rr.bad b { color: #C0262D; }
   .wr-panel-msg { padding: 14px; border-radius: 14px; background: #F1F4F8; color: #475569; font-weight: 600; } .wr-panel-msg.bad { background: #FDECEC; color: #A11919; }
-  .wr-detail { padding-top: 6px; border-top: 2px dashed #D5DEEA; } .wr-h3 .all { background: #2F5FA8; } .wr-cour-tag { display: inline-block; padding: 3px 9px; border-radius: 8px; font-size: 12px; font-weight: 800; background: #DCFCE7; color: #166534; } .wr-cour-tag.Pathao { background: #FFE4E6; color: #9F1239; } .wr-cchip.on.SteadFast { background: #16A34A; border-color: #16A34A; } .wr-cchip.on.Pathao { background: #E11D48; border-color: #E11D48; }
+  .wr-detail { padding-top: 6px; border-top: 2px dashed #D5DEEA; }
+  .wr-kb-now button { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 14px; border: 1.5px solid #DCE3EC; border-radius: 999px; background: #fff; color: #334155; font: inherit; font-size: 13.5px; cursor: pointer; transition: border-color .2s, background .2s, transform .2s; } .wr-kb-now button b { color: var(--text-strong); } .wr-kb-now button:hover:not(:disabled) { border-color: #2F6BD0; background: #EEF4FD; transform: translateY(-1px); } .wr-kb-now button:disabled { cursor: default; background: #F1F5F9; border-color: transparent; }
+  .wr-cx-bar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin: -4px 0 12px; font-size: 13.5px; color: #475569; } .wr-cx-bar .busy::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #2F6BD0; animation: wrPulse 1s ease-in-out infinite; } @keyframes wrPulse { 50% { opacity: .25; } }
+  .wr-cx-bar button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1.5px solid #CBD5E1; border-radius: 12px; background: #fff; color: #1F4B8F; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; } .wr-cx-bar button:disabled { opacity: .55; cursor: default; }
+  .wr-panel-hint { font-style: normal; font-size: 12.5px; font-weight: 700; color: #94A3B8; white-space: nowrap; } .wr-panel.on .wr-panel-hint { color: var(--c); }
+  .wr-dtabs { position: sticky; top: 64px; z-index: 3; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; margin: 8px 0 16px; border-radius: 18px; background: rgba(241,245,249,.94); backdrop-filter: blur(6px); box-shadow: 0 10px 24px -20px rgba(15,37,71,.6); }
+  .wr-dtabs button { --c: #16A34A; display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 16px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; } .wr-dtabs button.pathao { --c: #E11D48; } .wr-dtabs button i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); } .wr-dtabs button:hover { background: #fff; } .wr-dtabs button.on { background: #fff; color: var(--text-strong); box-shadow: 0 0 0 2px var(--c), 0 8px 18px -12px var(--c); }
+  .wr-list-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .wr-fine { margin: -4px 0 12px; font-size: 13px; color: #5B6B80; }
+  .wr-now-on { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border-radius: 14px; background: #EEF4FD; border: 1.5px solid #BFD4F4; color: #1E3A63; font-size: 14.5px; }
+  .wr-badge.green.soft { background: #fff; border: 1px solid #86EFAC; }
+  .wr-mini-acts { display: flex; gap: 6px; } .wr-mini-acts button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1.5px solid #CBD5E1; border-radius: 11px; background: #fff; color: #1F4B8F; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; } .wr-mini-acts button:hover { background: #EEF4FD; border-color: #93B4E6; }
+  .wr-szgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 4px 0; } .wr-szgrid > div { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 8px; padding: 12px 14px; border-radius: 16px; background: #fff; border: 1.5px solid #E2E8F0; box-shadow: 0 10px 22px -20px rgba(15,37,71,.6); } .wr-szgrid > div.best { border-color: #16A34A; }
+  .wr-szgrid > div > b { grid-column: 1 / -1; font-size: 16px; color: var(--text-strong); } .wr-szbar { grid-column: 1 / -1; height: 6px; border-radius: 6px; background: #EEF2F6; overflow: hidden; } .wr-szbar i { display: block; height: 100%; border-radius: 6px; background: #16A34A; } .wr-szgrid small { display: block; font-size: 11px; color: #64748B; } .wr-szgrid strong { font-family: var(--font-num); font-size: 15px; color: var(--text-strong); } .wr-szgrid strong.r { color: #C0262D; } .wr-szgrid strong.z { color: #94A3B8; }
+  .wr-check { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; margin-bottom: 18px; } .wr-check > .card { margin: 0; } .wr-check-big { margin: 4px 0 8px; font-size: 15px; color: #334155; } .wr-check-big b { font-family: var(--font-num); font-size: 34px; color: var(--text-strong); margin-right: 4px; }
+  .wr-check-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; } .wr-check-form label { display: grid; gap: 5px; min-width: 130px; flex: 1 1 130px; font-size: 13px; font-weight: 700; color: #475569; } .wr-check-form label.wide { flex: 2 1 200px; } .wr-check-form .btn { min-height: 44px; padding: 0 26px; } .wr-check-hint { margin: 12px 0 0; font-size: 13.5px; color: #475569; }
+  .wr-gap td { background: #FFF5F5; } .wr-h3 .all { background: #2F5FA8; } .wr-cour-tag { display: inline-block; padding: 3px 9px; border-radius: 8px; font-size: 12px; font-weight: 800; background: #DCFCE7; color: #166534; } .wr-cour-tag.Pathao { background: #FFE4E6; color: #9F1239; } .wr-cchip.on.SteadFast { background: #16A34A; border-color: #16A34A; } .wr-cchip.on.Pathao { background: #E11D48; border-color: #E11D48; }
   .wr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; margin-bottom: 18px; }
   .wr-kb { padding: 20px 22px 18px; border-radius: 28px; background: #fff; border: 1px solid var(--border); box-shadow: 0 18px 40px -28px rgba(15,37,71,.45); } .wr-kb > header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; } .wr-kb > header > div { flex: 1; min-width: 0; } .wr-kb > header b { display: block; font-size: 18px; color: var(--text-strong); } .wr-kb > header small { font-size: 13.5px; color: var(--muted); }
   .wr-kb-logo { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; background: #FBE5E6; font-weight: 800; color: #3A4049; } .wr-kb.sr .wr-kb-logo { background: #E5E8EC; } .wr-kb-logo img { width: 70%; }
@@ -559,6 +781,6 @@ export const REPORT_CSS = `
   .wr button:focus-visible { outline: 3px solid #9CC2FF; outline-offset: 2px; }
   @media (max-width: 1320px) { .wr-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 1100px) { .wr-two, .wr-two.wide { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 760px) { .wr-panels { grid-template-columns: minmax(0, 1fr); } .wr-panel-nums { grid-template-columns: repeat(3, minmax(0, 1fr)); } .wr-kpis { grid-template-columns: minmax(0, 1fr); } .wr-kb { padding: 16px; border-radius: 22px; } .wr-kb-rate { width: 56px; height: 56px; } .wr-items { padding: 12px; } .wr-items > div { grid-template-columns: 32px 1fr auto; } .wr-items-sz { grid-column: 1 / -1; } .wr-items em { display: none; } .wr-rank button { grid-template-columns: 34px 1fr auto; } .wr-rank-bar { grid-column: 1 / -1; order: 5; } .wr-views { margin-top: 0; } .wr-views button { padding: 0 13px; font-size: 14px; } .wr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 18px; background: #DDE5F0; } .wr-switch button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-weight: 700; cursor: pointer; } .wr-switch button.on { background: #fff; color: #1F4B8F; box-shadow: var(--shadow); }
+  @media (max-width: 760px) { .wr-check { grid-template-columns: minmax(0, 1fr); } .wr-dtabs { top: 56px; } .wr-dtabs button { flex: 1 1 45%; font-size: 13px; padding: 0 10px; } .wr-panel-hint { display: none; } .wr-panels { grid-template-columns: minmax(0, 1fr); } .wr-panel-nums { grid-template-columns: repeat(3, minmax(0, 1fr)); } .wr-kpis { grid-template-columns: minmax(0, 1fr); } .wr-kb { padding: 16px; border-radius: 22px; } .wr-kb-rate { width: 56px; height: 56px; } .wr-items { padding: 12px; } .wr-items > div { grid-template-columns: 32px 1fr auto; } .wr-items-sz { grid-column: 1 / -1; } .wr-items em { display: none; } .wr-rank button { grid-template-columns: 34px 1fr auto; } .wr-rank-bar { grid-column: 1 / -1; order: 5; } .wr-views { margin-top: 0; } .wr-views button { padding: 0 13px; font-size: 14px; } .wr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 18px; background: #DDE5F0; } .wr-switch button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-weight: 700; cursor: pointer; } .wr-switch button.on { background: #fff; color: #1F4B8F; box-shadow: var(--shadow); }
     .wr-top { padding: 18px 14px; border-radius: 26px; } .wr-head h2 { font-size: 25px; } .wr-pills { width: 100%; } .wr-pills button { flex: 1 0 auto; padding: 0 11px; font-size: 13.5px; } .wr-step, .wr-acts, .wr-dates { width: 100%; } .wr-step b { flex: 1; } .wr-acts button { flex: 1; justify-content: center; } .wr-dates .input { flex: 1; width: auto; min-width: 0; } .wr-cards { gap: 10px; } .wr-cards > * { flex-direction: column; align-items: flex-start; gap: 9px; padding: 14px; border-radius: 18px; } .wr-cards b { font-size: 19px; } .wr-ic { width: 40px; height: 40px; } }
 `;
