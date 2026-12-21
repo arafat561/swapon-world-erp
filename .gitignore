@@ -24,3 +24,10 @@ dist-ssr
 *.sw?
 
 .vercel
+
+# Private files that must never go to GitHub (the repository is public)
+Claude outputs/
+reports/
+*.key
+.env
+.env.*

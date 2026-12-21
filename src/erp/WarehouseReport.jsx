@@ -61,19 +61,21 @@ function useCourier(query) {
   }, [query]);
   return res;
 }
-function CourierResults({ brands, from, to }) {
+const CNAME = { steadfast: 'SteadFast', pathao: 'Pathao' };
+function CourierResults({ brands, from, to, courier = 'steadfast' }) {
   const res = useCourier(`from=${from}&to=${to}`);
   return (
     <div className="wr-kpis">{brands.map(b => {
-      const x = res.data?.brands?.[b]?.steadfast;
+      const x = res.data?.brands?.[b]?.[courier];
       const o = x?.outcomes || {};
       const rr = ratio(o.cancelled?.count || 0, finished(o));
       return (
         <section key={b} className={`wr-kb ${BRAND_TONE[b]}`}>
-          <header><span className="wr-kb-logo">{b === BRANDS[0] ? <img src="/brand/mark-dark.png" alt="" /> : 'SR'}</span><div><b>{b}</b><small>SteadFast{o.total?.count ? ` • ${fmtNum(o.total.count)} parcels • ${money(o.total.cod)}` : ''}</small></div>{x?.successRate !== null && x?.successRate !== undefined && <span className="wr-kb-rate"><b>{x.successRate}%</b><small>success</small></span>}</header>
-          {res.failed ? <div className="wr-sf-off bad">SteadFast could not be read right now</div>
+          <header><span className="wr-kb-logo">{b === BRANDS[0] ? <img src="/brand/mark-dark.png" alt="" /> : 'SR'}</span><div><b>{b}</b><small>{CNAME[courier]}{o.total?.count ? ` • ${fmtNum(o.total.count)} parcels • ${money(o.total.cod)}` : ''}</small></div>{x?.successRate !== null && x?.successRate !== undefined && <span className="wr-kb-rate"><b>{x.successRate}%</b><small>success</small></span>}</header>
+          {res.failed ? <div className="wr-sf-off bad">{CNAME[courier]} could not be read right now</div>
             : !x ? <div className="wr-kb-wait">{res.loading ? 'Loading…' : '—'}</div>
               : !x.connected ? <div className="wr-sf-off">Not connected yet</div>
+                : courier === 'pathao' && !o.total?.count ? <div className="wr-sf-off">No Pathao parcel recorded in this period yet. Pathao reports every parcel from the day its webhook was switched on.</div>
                 : x.error ? <div className="wr-sf-off bad">{x.error}</div>
                   : <>
                     <div className="wr-kb-grid">
@@ -90,16 +92,17 @@ function CourierResults({ brands, from, to }) {
 
 // Every parcel with its order number; a click shows what was in the order
 const PSTATUS = { delivered: ['Delivered', 'green'], partial: ['Partial', 'amber'], cancelled: ['Returned / cancelled', 'red'], way: ['On the way', 'blue'], approval: ['Waiting approval', 'gray'], review: ['In review', 'gray'] };
-const groupOf = (s) => (/approval_pending$/.test(s) ? 'approval' : s === 'delivered' ? 'delivered' : s === 'partial_delivered' ? 'partial' : s === 'cancelled' ? 'cancelled' : s === 'in_review' ? 'review' : 'way');
+const groupOf = (s) => (/approval_pending$/.test(s) ? 'approval' : s === 'delivered' ? 'delivered' : s === 'partial_delivered' ? 'partial' : s === 'cancelled' || s === 'pickup_cancelled' ? 'cancelled' : s === 'in_review' ? 'review' : 'way');
 const invKey = (v) => normCode(v).replace(/^#/, '');
 function ParcelList({ brands, from, to, ws }) {
   const long = daysIn(from, to) > 62;
   const res = useCourier(long ? null : `from=${from}&to=${to}&list=1`);
   const [st, setSt] = useState('all');
+  const [cour, setCour] = useState('all');
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(null);
   const [shown, setShown] = useState(50);
-  useEffect(() => { setShown(50); setOpen(null); }, [st, q, from, to]);
+  useEffect(() => { setShown(50); setOpen(null); }, [st, cour, q, from, to]);
   // Orders entered in the ERP, by brand and order number
   const orders = useMemo(() => {
     const m = {};
@@ -112,21 +115,23 @@ function ParcelList({ brands, from, to, ws }) {
     }));
     return m;
   }, [ws]);
-  const all = brands.flatMap(b => (res.data?.list?.[b]?.parcels || []).map(p => ({ ...p, group: groupOf(p.status), order: orders[`${b}|${invKey(p.invoice)}`] })));
+  const every = brands.flatMap(b => [...(res.data?.list?.[b]?.parcels || []), ...(res.data?.pathao?.[b]?.parcels || [])].map(p => ({ ...p, courier: p.courier || 'SteadFast', group: groupOf(p.status), order: orders[`${b}|${invKey(p.invoice)}`] })));
+  const all = every.filter(p => cour === 'all' || p.courier === cour);
   const counts = all.reduce((a, p) => { a[p.group] = (a[p.group] || 0) + 1; return a; }, {});
   const s = normCode(q);
   const list = all.filter(p => (st === 'all' || p.group === st) && (!s || invKey(p.invoice).includes(s) || p.cid.includes(s) || normCode(p.tracking).includes(s) || (p.order?.items || []).some(i => i.code.includes(s)) || normCode(p.items || '').includes(s)));
-  const missing = brands.filter(b => res.data?.list?.[b] && !res.data.list[b].connected);
+  const missing = brands.filter(b => res.data?.list?.[b] && !res.data.list[b].connected).map(b => `${b} (SteadFast)`).concat(brands.filter(b => res.data?.pathao?.[b] && !res.data.pathao[b].connected).map(b => `${b} (Pathao)`));
   const pcsOf = (p) => (p.order ? p.order.items.reduce((a, i) => a + i.qty, 0) : null);
   return (
     <Card>
-      <SectionHead icon={ClipboardList} title="Orders and parcels" sub="Every SteadFast parcel of this period with its order number. Click a row to see what was in the order." right={<div className="search-box"><Search size={15} /><input className="input" placeholder="Order ID, consignment or code…" value={q} onChange={e => setQ(e.target.value)} /></div>} />
-      {long ? <div className="x-empty">Choose 62 days or fewer to list every parcel</div> : res.failed ? <div className="x-empty">SteadFast could not be read right now</div> : res.loading && !res.data ? <div className="x-empty">Loading the parcels…</div> : (
+      <SectionHead icon={ClipboardList} title="Orders and parcels" sub="Every SteadFast and Pathao parcel of this period with its order number. Click a row to see what was in the order." right={<div className="search-box"><Search size={15} /><input className="input" placeholder="Order ID, consignment or code…" value={q} onChange={e => setQ(e.target.value)} /></div>} />
+      {long ? <div className="x-empty">Choose 62 days or fewer to list every parcel</div> : res.failed ? <div className="x-empty">The couriers could not be read right now</div> : res.loading && !res.data ? <div className="x-empty">Loading the parcels…</div> : (
         <>
+          <div className="w-chips wr-chan">{[['all', 'All couriers'], ['SteadFast', 'SteadFast'], ['Pathao', 'Pathao']].map(([k, l]) => <button key={k} type="button" aria-pressed={cour === k} className={`x-chip wr-cchip ${k} ${cour === k ? 'on' : ''}`} onClick={() => setCour(k)}>{l} <b>{fmtNum(k === 'all' ? every.length : every.filter(p => p.courier === k).length)}</b></button>)}</div>
           <div className="w-chips wr-chan">{[['all', 'All', null], ...Object.entries(PSTATUS).map(([k, [l, t]]) => [k, l, t])].map(([k, l, t]) => <button key={k} type="button" aria-pressed={st === k} className={`x-chip ${st === k ? 'on' : ''}`} onClick={() => setSt(k)}>{t && <i className={`wr-dot ${t}`} />}{l} <b>{fmtNum(k === 'all' ? all.length : counts[k] || 0)}</b></button>)}</div>
-          {missing.length > 0 && <div className="wr-note"><AlertTriangle size={17} /><span>{missing.join(' and ')}: SteadFast is not connected yet.</span></div>}
-          <div className="table-wrap w-full"><table className="erp-table wr-parcels"><thead><tr><th /><th>Order ID</th>{brands.length > 1 && <th>Brand</th>}<th>Consignment</th><th>Booked</th><th>Status</th><th className="num">COD</th><th className="num">Pieces</th><th>Products</th></tr></thead>
-            <tbody>{list.length === 0 ? <tr><td colSpan={9} className="empty">{all.length ? 'No parcel matches' : 'No SteadFast parcel in this period yet'}</td></tr> : list.slice(0, shown).map(p => {
+          {missing.length > 0 && <div className="wr-note"><AlertTriangle size={17} /><span>Not connected yet: {missing.join(', ')}</span></div>}
+          <div className="table-wrap w-full"><table className="erp-table wr-parcels"><thead><tr><th /><th>Order ID</th>{brands.length > 1 && <th>Brand</th>}<th>Courier</th><th>Consignment</th><th>Booked</th><th>Status</th><th className="num">COD</th><th className="num">Pieces</th><th>Products</th></tr></thead>
+            <tbody>{list.length === 0 ? <tr><td colSpan={10} className="empty">{all.length ? 'No parcel matches' : 'No parcel in this period yet'}</td></tr> : list.slice(0, shown).map(p => {
               const key = `${p.brand}|${p.cid}`;
               const on = open === key;
               const [label, tone] = PSTATUS[p.group];
@@ -136,6 +141,7 @@ function ParcelList({ brands, from, to, ws }) {
                     <td className="wr-chev"><ChevronRight size={16} /></td>
                     <td className="w-codecell">{p.invoice || '—'}</td>
                     {brands.length > 1 && <td>{p.brand}</td>}
+                    <td><span className={`wr-cour-tag ${p.courier}`}>{p.courier}</span></td>
                     <td className="w-muted">{p.cid}{p.tracking ? <small className="w-sub">{p.tracking}</small> : null}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{p.booked ? day(p.booked) : '—'}</td>
                     <td><span className={`wr-badge ${tone}`}>{label}</span>{p.state === 'return_requests' && <span className="wr-badge red soft">Return requested</span>}</td>
@@ -143,10 +149,10 @@ function ParcelList({ brands, from, to, ws }) {
                     <td className="num"><b>{pcsOf(p) ?? '—'}</b></td>
                     <td className="wr-prod">{p.order ? p.order.items.map(i => i.code).join(', ') : p.items || <span className="w-muted">Not in the ERP</span>}</td>
                   </tr>
-                  {on && <tr className="wr-open"><td colSpan={9}>
+                  {on && <tr className="wr-open"><td colSpan={10}>
                     {p.order ? (
                       <div className="wr-items">{p.order.items.map((i, k) => <div key={k}><span className="wr-items-ic"><Shirt size={18} /></span><b>{i.code}</b><span>{pName(i.product)}</span><span className="wr-items-sz">{Object.entries(i.sizes).map(([z, v]) => <i key={z}>{sizeLabel(z)} <b>{v}</b></i>)}</span><strong>{pcs(i.qty)}</strong><em>{i.value ? money(i.value) : ''}</em></div>)}
-                        <p>Entered in the ERP on {day(p.order.date, true)}{p.order.cancelled ? ' • this order was cancelled in the ERP' : ''} • COD at SteadFast {money(p.cod)}</p></div>
+                        <p>Entered in the ERP on {day(p.order.date, true)}{p.order.cancelled ? ' • this order was cancelled in the ERP' : ''} • COD at {p.courier} {money(p.cod)}</p></div>
                     ) : <div className="wr-items none"><p>{p.items ? <>SteadFast lists: <b>{p.items}</b>. </> : ''}Order {p.invoice || p.cid} is not in the ERP yet, so its products and sizes are not known. Orders come in through Orders → Many orders, or by themselves once the website sends them.</p></div>}
                   </td></tr>}
                 </React.Fragment>
@@ -160,21 +166,21 @@ function ParcelList({ brands, from, to, ws }) {
 }
 
 // SteadFast, day by day: booked, delivered, partial, returned and the return ratio
-function SteadfastDaily({ brands, from, to }) {
+function CourierDaily({ brands, from, to, courier = 'steadfast' }) {
   const [res, setRes] = useState({ loading: true });
   const long = daysIn(from, to) > 31;
   useEffect(() => {
     if (long) return undefined;
     let live = true;
     setRes({ loading: true });
-    fetch(`/api/courier?from=${from}&to=${to}&daily=1`).then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then(j => { if (live) setRes({ data: j.daily }); }).catch(() => { if (live) setRes({ failed: true }); });
+    fetch(`/api/courier?from=${from}&to=${to}&daily=1`).then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then(j => { if (live) setRes({ data: courier === 'pathao' ? j.pathao : j.daily }); }).catch(() => { if (live) setRes({ failed: true }); });
     return () => { live = false; };
-  }, [from, to, long]);
+  }, [from, to, long, courier]);
   const n = (d, k) => d.outcomes[k]?.count || 0;
   return (
     <Card>
       <SectionHead icon={CalendarDays} title="Day by day" sub="Parcels counted on the day they were booked. Return ratio = returned ÷ parcels that are finished (delivered, partial or returned)." />
-      {long ? <div className="x-empty">Choose 31 days or fewer to see every day</div> : res.failed ? <div className="x-empty">SteadFast could not be read right now</div> : (
+      {long ? <div className="x-empty">Choose 31 days or fewer to see every day</div> : res.failed ? <div className="x-empty">{CNAME[courier]} could not be read right now</div> : (
         <div className="wr-sf one">{brands.map(b => {
           const x = res.data?.[b];
           const days = x?.days || [];
@@ -198,14 +204,6 @@ function SteadfastDaily({ brands, from, to }) {
   );
 }
 
-function PathaoPanel({ brands }) {
-  return (
-    <Card>
-      <SectionHead icon={Truck} title="Pathao results" sub="Delivered, partial and returned parcels from Pathao" />
-      <div className="wr-sf">{brands.map(b => <div key={b} className="wr-sf-brand"><div className="wr-sf-head"><b>{b}</b></div><div className="wr-sf-off">Not connected yet — being set up</div></div>)}</div>
-    </Card>
-  );
-}
 
 // Which categories and codes sold most online in the period
 function BestSellers({ r, ws, name, sortBy, setSortBy }) {
@@ -398,7 +396,7 @@ export function WarehouseReport({ view = 'overview', onView = () => {} }) {
         })}</div>}
       </section>
 
-      {view === 'courier' && <div className="wr-stack"><h3 className="wr-h3"><span className="sf">SteadFast</span>{brand === 'all' ? 'Swapon\'s World and Stone Rose' : brand}</h3><CourierResults brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><ParcelList brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} ws={ws} /><SteadfastDaily brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><h3 className="wr-h3"><span className="pa">Pathao</span>{brand === 'all' ? 'Swapon\'s World and Stone Rose' : brand}</h3><PathaoPanel brands={brand === 'all' ? BRANDS : [brand]} /></div>}
+      {view === 'courier' && <div className="wr-stack"><h3 className="wr-h3"><span className="sf">SteadFast</span>{brand === 'all' ? 'Swapon\'s World and Stone Rose' : brand}</h3><CourierResults courier="steadfast" brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><CourierDaily courier="steadfast" brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><h3 className="wr-h3"><span className="pa">Pathao</span>{brand === 'all' ? 'Swapon\'s World and Stone Rose' : brand}</h3><CourierResults courier="pathao" brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><CourierDaily courier="pathao" brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><h3 className="wr-h3"><span className="all">Orders</span>Every parcel with its order number</h3><ParcelList brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} ws={ws} /></div>}
       {view === 'sales' && <div className="wr-stack"><BestSellers r={r} ws={ws} name={name} sortBy={sortBy} setSortBy={setSortBy} /></div>}
       {view === 'dispatch' && <div className="wr-stack"><CourierDispatch ws={ws} from={p.from} to={p.to} /></div>}
       {view === 'overview' && <>
@@ -484,7 +482,7 @@ export const REPORT_CSS = `
   .wr-views { display: flex; gap: 6px; padding: 6px; margin: -4px 0 16px; border-radius: 18px; background: rgba(12,32,66,.28); overflow-x: auto; } .wr-views button { flex: 1 0 auto; min-height: 46px; padding: 0 18px; border: 0; border-radius: 13px; background: transparent; color: #fff; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; white-space: nowrap; } .wr-views button:hover { background: rgba(255,255,255,.14); } .wr-views button.on { background: #fff; color: #1F4B8F; box-shadow: 0 10px 20px -12px rgba(0,0,0,.6); }
   .wr-half { min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: rgba(255,255,255,.16); color: #fff; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; } .wr-half:hover { background: rgba(255,255,255,.28); }
   .wr-stack > .card { margin-bottom: 18px; } .wr-good { color: #15803D; } .wr-warn { color: #9A5B05; } .wr-bad { color: #C0262D; } .wr-zero td { color: #94A3B8; background: #FAFBFC; }
-  .wr-h3 { display: flex; align-items: center; gap: 12px; margin: 6px 0 14px; font-size: 19px; color: var(--text-strong); } .wr-h3 span { padding: 6px 14px; border-radius: 999px; font-size: 14px; font-weight: 800; color: #fff; } .wr-h3 .sf { background: #16A34A; } .wr-h3 .pa { background: #E11D48; }
+  .wr-h3 { display: flex; align-items: center; gap: 12px; margin: 6px 0 14px; font-size: 19px; color: var(--text-strong); } .wr-h3 span { padding: 6px 14px; border-radius: 999px; font-size: 14px; font-weight: 800; color: #fff; } .wr-h3 .sf { background: #16A34A; } .wr-h3 .pa { background: #E11D48; } .wr-h3 .all { background: #2F5FA8; } .wr-cour-tag { display: inline-block; padding: 3px 9px; border-radius: 8px; font-size: 12px; font-weight: 800; background: #DCFCE7; color: #166534; } .wr-cour-tag.Pathao { background: #FFE4E6; color: #9F1239; } .wr-cchip.on.SteadFast { background: #16A34A; border-color: #16A34A; } .wr-cchip.on.Pathao { background: #E11D48; border-color: #E11D48; }
   .wr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; margin-bottom: 18px; }
   .wr-kb { padding: 20px 22px 18px; border-radius: 28px; background: #fff; border: 1px solid var(--border); box-shadow: 0 18px 40px -28px rgba(15,37,71,.45); } .wr-kb > header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; } .wr-kb > header > div { flex: 1; min-width: 0; } .wr-kb > header b { display: block; font-size: 18px; color: var(--text-strong); } .wr-kb > header small { font-size: 13.5px; color: var(--muted); }
   .wr-kb-logo { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; background: #FBE5E6; font-weight: 800; color: #3A4049; } .wr-kb.sr .wr-kb-logo { background: #E5E8EC; } .wr-kb-logo img { width: 70%; }

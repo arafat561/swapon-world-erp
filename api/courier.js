@@ -10,6 +10,22 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const config = { maxDuration: 30 };
 const DB = 'https://ndaxzdzkotubloaehpqe.supabase.co/rest/v1/tasks';
 const DB_KEY = 'sb_publishable_SyY1YxpTqsdD0-azaXRQiw_yJMnC4bO';
+// Pathao parcels, kept by /api/pathao-hook, booked between two days
+const pathaoRows = async (from, to) => {
+  try {
+    const rows = await fetch(`${DB}?select=title,time&role=eq.cx:pathao&time=gte.${from}&time=lte.${to}&limit=20000`, { headers: { apikey: DB_KEY, Authorization: `Bearer ${DB_KEY}` } }).then((r) => r.json());
+    return (Array.isArray(rows) ? rows : []).map((r) => ({ ...JSON.parse(r.title), booked: r.time }));
+  } catch { return []; }
+};
+const pathaoOn = () => !!process.env.PATHAO_WEBHOOK_SECRET;
+// Counts in the shape SteadFast's /stats uses: total, delivered, partial, cancelled, pending, approval
+const PGROUP = { delivered: 'delivered', partial_delivered: 'partial', cancelled: 'cancelled', pickup_cancelled: 'cancelled' };
+function pathaoTotals(list) {
+  const o = { total: { count: 0, cod: 0 }, delivered: { count: 0, cod: 0 }, partial: { count: 0, cod: 0 }, cancelled: { count: 0, cod: 0 }, pending: { count: 0, cod: 0 }, approval: { count: 0, cod: 0 } };
+  list.forEach((p) => { const g = PGROUP[p.status] || 'pending'; [o.total, o[g]].forEach((x) => { x.count += 1; x.cod += Number(p.cod) || 0; }); });
+  const done = o.delivered.count + o.partial.count + o.cancelled.count;
+  return { outcomes: o, successRate: done ? Math.round(((o.delivered.count + o.partial.count) / done) * 100) : null };
+}
 const STATES = ['in_review', 'delivery_processing', 'cod_processing', 'return_requests'];
 // A parcel without the customer's name, phone or address
 const parcel = (p, brand, state) => ({
@@ -54,7 +70,7 @@ export default async function handler(req, res) {
   if (req.query.list) {
     const days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
     if (days > 62) return res.status(422).json({ error: 'the parcel list is for 62 days at most' });
-    const out = {}; let fields = null;
+    const out = {};
     await Promise.all(Object.entries(BRANDS).map(async ([brand, tag]) => {
       const b = out[brand] = { connected: true, parcels: [] };
       await Promise.all(STATES.map(async (state) => {
@@ -63,7 +79,6 @@ export default async function handler(req, res) {
           if (r.missing) { b.connected = false; return; }
           if (r.error) { b.error = r.error; return; }
           const list = Array.isArray(r.data.data) ? r.data.data : [];
-          if (!fields && list[0]) fields = Object.keys(list[0]);
           list.forEach((p) => b.parcels.push(parcel(p, brand, state)));
           if (!list.length || page >= Number(r.data.meta?.last_page || 1)) break;
         }
@@ -79,9 +94,16 @@ export default async function handler(req, res) {
         else b.parcels.push({ brand: x.brand, cid: x.cid, invoice: x.invoice, tracking: x.tracking || '', status: x.status || '', cod: x.cod || 0, booked: row.time, updated: x.updated || '', state: '' });
       });
     } catch { /* the live list is still shown */ }
+    Object.values(out).forEach((b) => b.parcels.forEach((p) => { p.courier = 'SteadFast'; }));
+    const plist = {};
+    (pathaoOn() ? await pathaoRows(from, to) : []).forEach((x) => {
+      const b = plist[x.brand] = plist[x.brand] || { connected: true, parcels: [] };
+      b.parcels.push({ courier: 'Pathao', brand: x.brand, cid: x.cid, invoice: x.invoice || '', tracking: '', status: x.status || '', cod: x.cod || 0, booked: x.booked, updated: x.updated || '', state: '', ...(x.reason ? { note: x.reason } : {}) });
+    });
+    Object.keys(BRANDS).forEach((brand) => { if (!plist[brand]) plist[brand] = { connected: pathaoOn(), parcels: [] }; });
     Object.values(out).forEach((b) => { b.parcels = b.parcels.filter((p) => !p.booked || (p.booked >= from && p.booked <= to)).sort((x, y) => (y.booked + y.cid).localeCompare(x.booked + x.cid)); });
     res.setHeader('Cache-Control', 's-maxage=120, stale-while-revalidate=300');
-    return res.status(200).json({ from, to, list: out, fields });
+    return res.status(200).json({ from, to, list: out, pathao: plist });
   }
   if (req.query.daily) {
     const days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
@@ -96,13 +118,19 @@ export default async function handler(req, res) {
       b.days.push({ date: d, successRate: Number(r.data.success_rate) || 0, outcomes: totals(r.data) });
     });
     Object.values(daily).forEach((b) => b.days.sort((x, y) => y.date.localeCompare(x.date)));
+    const pdaily = {};
+    const prow = pathaoOn() ? await pathaoRows(from, to) : [];
+    Object.keys(BRANDS).forEach((brand) => {
+      pdaily[brand] = { connected: pathaoOn(), days: list.slice().reverse().map((d) => { const t = pathaoTotals(prow.filter((p) => p.brand === brand && p.booked === d)); return { date: d, successRate: t.successRate, outcomes: t.outcomes }; }) };
+    });
     res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=900');
-    return res.status(200).json({ from, to, daily });
+    return res.status(200).json({ from, to, daily, pathao: pdaily });
   }
   const out = {};
+  const pathao = pathaoOn() ? await pathaoRows(from, to) : [];
   await Promise.all(Object.entries(BRANDS).map(async ([brand, tag]) => {
     const [stats, states] = await Promise.all([steadfast(tag, `/stats?from=${from}&to=${to}`), steadfast(tag, '/parcel_states')]);
-    out[brand] = { steadfast: stats.missing ? { connected: false } : stats.error ? { connected: true, error: stats.error } : {
+    out[brand] = { pathao: pathaoOn() ? { connected: true, ...pathaoTotals(pathao.filter((p) => p.brand === brand)), now: {} } : { connected: false }, steadfast: stats.missing ? { connected: false } : stats.error ? { connected: true, error: stats.error } : {
       connected: true,
       successRate: Number.isFinite(Number(stats.data.success_rate)) ? Number(stats.data.success_rate) : null,
       outcomes: totals(stats.data),
