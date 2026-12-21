@@ -90,15 +90,60 @@ function CourierResults({ brands, from, to, courier = 'steadfast' }) {
   );
 }
 
+// Four panels — SteadFast and Pathao, each for Swapon's World and Stone Rose. The chosen one opens below.
+function CourierBoard({ brands, from, to, ws }) {
+  const res = useCourier(`from=${from}&to=${to}`);
+  const panels = ['steadfast', 'pathao'].flatMap(c => brands.map(b => ({ c, b, key: `${c}|${b}` })));
+  const [sel, setSel] = useState(panels[0].key);
+  const cur = panels.find(x => x.key === sel) || panels[0];
+  const detail = useRef(null);
+  const choose = (k) => { setSel(k); requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+  return (
+    <>
+      {['steadfast', 'pathao'].map(c => (
+        <div key={c} className="wr-cgroup">
+          <h3 className="wr-h3"><span className={c === 'pathao' ? 'pa' : 'sf'}>{CNAME[c]}</span>{brands.length > 1 ? 'Swapon\'s World and Stone Rose' : brands[0]}</h3>
+          <div className="wr-panels">{panels.filter(x => x.c === c).map(x => {
+            const d = res.data?.brands?.[x.b]?.[c];
+            const o = d?.outcomes || {};
+            const rr = ratio(o.cancelled?.count || 0, finished(o));
+            return (
+              <button key={x.key} type="button" aria-pressed={sel === x.key} className={`wr-panel ${c} ${sel === x.key ? 'on' : ''}`} onClick={() => choose(x.key)}>
+                <span className="wr-panel-top"><span className="wr-kb-logo">{x.b === BRANDS[0] ? <img src="/brand/mark-dark.png" alt="" /> : 'SR'}</span><span><b>{x.b}</b><small>{CNAME[c]}</small></span><ChevronRight size={20} className="wr-panel-go" /></span>
+                {!d ? <span className="wr-panel-msg">{res.loading ? 'Loading…' : '—'}</span> : !d.connected ? <span className="wr-panel-msg">Not connected yet</span> : d.error ? <span className="wr-panel-msg bad">{d.error}</span> : (
+                  <span className="wr-panel-nums">
+                    <span><small>Booked</small><b>{fmtNum(o.total?.count || 0)}</b></span>
+                    <span className="g"><small>Delivered</small><b>{fmtNum((o.delivered?.count || 0) + (o.partial?.count || 0))}</b></span>
+                    <span className="r"><small>Returned</small><b>{fmtNum(o.cancelled?.count || 0)}</b></span>
+                    <span className="b"><small>On the way</small><b>{fmtNum((o.pending?.count || 0) + (o.approval?.count || 0))}</b></span>
+                    <span className={`rr ${toneOf(rr)}`}><small>Return ratio</small><b>{pctText(rr)}</b></span>
+                  </span>
+                )}
+              </button>
+            );
+          })}</div>
+        </div>
+      ))}
+      <div ref={detail} className="wr-anchor wr-detail">
+        <h3 className="wr-h3"><span className={cur.c === 'pathao' ? 'pa' : 'sf'}>{CNAME[cur.c]}</span>{cur.b} — details</h3>
+        <CourierResults courier={cur.c} brands={[cur.b]} from={from} to={to} />
+        <ParcelList key={cur.key} courier={CNAME[cur.c]} brands={[cur.b]} from={from} to={to} ws={ws} />
+        <CourierDaily courier={cur.c} brands={[cur.b]} from={from} to={to} />
+      </div>
+    </>
+  );
+}
+
 // Every parcel with its order number; a click shows what was in the order
 const PSTATUS = { delivered: ['Delivered', 'green'], partial: ['Partial', 'amber'], cancelled: ['Returned / cancelled', 'red'], way: ['On the way', 'blue'], approval: ['Waiting approval', 'gray'], review: ['In review', 'gray'] };
 const groupOf = (s) => (/approval_pending$/.test(s) ? 'approval' : s === 'delivered' ? 'delivered' : s === 'partial_delivered' ? 'partial' : s === 'cancelled' || s === 'pickup_cancelled' ? 'cancelled' : s === 'in_review' ? 'review' : 'way');
 const invKey = (v) => normCode(v).replace(/^#/, '');
-function ParcelList({ brands, from, to, ws }) {
+function ParcelList({ brands, from, to, ws, courier = null }) {
   const long = daysIn(from, to) > 62;
   const res = useCourier(long ? null : `from=${from}&to=${to}&list=1`);
   const [st, setSt] = useState('all');
-  const [cour, setCour] = useState('all');
+  const [pick, setCour] = useState('all');
+  const cour = courier || pick;
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(null);
   const [shown, setShown] = useState(50);
@@ -124,13 +169,13 @@ function ParcelList({ brands, from, to, ws }) {
   const pcsOf = (p) => (p.order ? p.order.items.reduce((a, i) => a + i.qty, 0) : null);
   return (
     <Card>
-      <SectionHead icon={ClipboardList} title="Orders and parcels" sub="Every SteadFast and Pathao parcel of this period with its order number. Click a row to see what was in the order." right={<div className="search-box"><Search size={15} /><input className="input" placeholder="Order ID, consignment or code…" value={q} onChange={e => setQ(e.target.value)} /></div>} />
+      <SectionHead icon={ClipboardList} title="Orders and parcels" sub={`Every ${courier || 'SteadFast and Pathao'} parcel of this period with its order number. Click a row to see what was in the order.`} right={<div className="search-box"><Search size={15} /><input className="input" placeholder="Order ID, consignment or code…" value={q} onChange={e => setQ(e.target.value)} /></div>} />
       {long ? <div className="x-empty">Choose 62 days or fewer to list every parcel</div> : res.failed ? <div className="x-empty">The couriers could not be read right now</div> : res.loading && !res.data ? <div className="x-empty">Loading the parcels…</div> : (
         <>
-          <div className="w-chips wr-chan">{[['all', 'All couriers'], ['SteadFast', 'SteadFast'], ['Pathao', 'Pathao']].map(([k, l]) => <button key={k} type="button" aria-pressed={cour === k} className={`x-chip wr-cchip ${k} ${cour === k ? 'on' : ''}`} onClick={() => setCour(k)}>{l} <b>{fmtNum(k === 'all' ? every.length : every.filter(p => p.courier === k).length)}</b></button>)}</div>
+          {!courier && <div className="w-chips wr-chan">{[['all', 'All couriers'], ['SteadFast', 'SteadFast'], ['Pathao', 'Pathao']].map(([k, l]) => <button key={k} type="button" aria-pressed={cour === k} className={`x-chip wr-cchip ${k} ${cour === k ? 'on' : ''}`} onClick={() => setCour(k)}>{l} <b>{fmtNum(k === 'all' ? every.length : every.filter(p => p.courier === k).length)}</b></button>)}</div>}
           <div className="w-chips wr-chan">{[['all', 'All', null], ...Object.entries(PSTATUS).map(([k, [l, t]]) => [k, l, t])].map(([k, l, t]) => <button key={k} type="button" aria-pressed={st === k} className={`x-chip ${st === k ? 'on' : ''}`} onClick={() => setSt(k)}>{t && <i className={`wr-dot ${t}`} />}{l} <b>{fmtNum(k === 'all' ? all.length : counts[k] || 0)}</b></button>)}</div>
           {missing.length > 0 && <div className="wr-note"><AlertTriangle size={17} /><span>Not connected yet: {missing.join(', ')}</span></div>}
-          <div className="table-wrap w-full"><table className="erp-table wr-parcels"><thead><tr><th /><th>Order ID</th>{brands.length > 1 && <th>Brand</th>}<th>Courier</th><th>Consignment</th><th>Booked</th><th>Status</th><th className="num">COD</th><th className="num">Pieces</th><th>Products</th></tr></thead>
+          <div className="table-wrap w-full"><table className="erp-table wr-parcels"><thead><tr><th /><th>Order ID</th>{brands.length > 1 && <th>Brand</th>}{!courier && <th>Courier</th>}<th>Consignment</th><th>Booked</th><th>Status</th><th className="num">COD</th><th className="num">Pieces</th><th>Products</th></tr></thead>
             <tbody>{list.length === 0 ? <tr><td colSpan={10} className="empty">{all.length ? 'No parcel matches' : 'No parcel in this period yet'}</td></tr> : list.slice(0, shown).map(p => {
               const key = `${p.brand}|${p.cid}`;
               const on = open === key;
@@ -141,7 +186,7 @@ function ParcelList({ brands, from, to, ws }) {
                     <td className="wr-chev"><ChevronRight size={16} /></td>
                     <td className="w-codecell">{p.invoice || '—'}</td>
                     {brands.length > 1 && <td>{p.brand}</td>}
-                    <td><span className={`wr-cour-tag ${p.courier}`}>{p.courier}</span></td>
+                    {!courier && <td><span className={`wr-cour-tag ${p.courier}`}>{p.courier}</span></td>}
                     <td className="w-muted">{p.cid}{p.tracking ? <small className="w-sub">{p.tracking}</small> : null}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{p.booked ? day(p.booked) : '—'}</td>
                     <td><span className={`wr-badge ${tone}`}>{label}</span>{p.state === 'return_requests' && <span className="wr-badge red soft">Return requested</span>}</td>
@@ -396,7 +441,7 @@ export function WarehouseReport({ view = 'overview', onView = () => {} }) {
         })}</div>}
       </section>
 
-      {view === 'courier' && <div className="wr-stack"><h3 className="wr-h3"><span className="sf">SteadFast</span>{brand === 'all' ? 'Swapon\'s World and Stone Rose' : brand}</h3><CourierResults courier="steadfast" brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><CourierDaily courier="steadfast" brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><h3 className="wr-h3"><span className="pa">Pathao</span>{brand === 'all' ? 'Swapon\'s World and Stone Rose' : brand}</h3><CourierResults courier="pathao" brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><CourierDaily courier="pathao" brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><h3 className="wr-h3"><span className="all">Orders</span>Every parcel with its order number</h3><ParcelList brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} ws={ws} /></div>}
+      {view === 'courier' && <div className="wr-stack"><CourierBoard brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} ws={ws} /></div>}
       {view === 'sales' && <div className="wr-stack"><BestSellers r={r} ws={ws} name={name} sortBy={sortBy} setSortBy={setSortBy} /></div>}
       {view === 'dispatch' && <div className="wr-stack"><CourierDispatch ws={ws} from={p.from} to={p.to} /></div>}
       {view === 'overview' && <>
@@ -482,7 +527,15 @@ export const REPORT_CSS = `
   .wr-views { display: flex; gap: 6px; padding: 6px; margin: -4px 0 16px; border-radius: 18px; background: rgba(12,32,66,.28); overflow-x: auto; } .wr-views button { flex: 1 0 auto; min-height: 46px; padding: 0 18px; border: 0; border-radius: 13px; background: transparent; color: #fff; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; white-space: nowrap; } .wr-views button:hover { background: rgba(255,255,255,.14); } .wr-views button.on { background: #fff; color: #1F4B8F; box-shadow: 0 10px 20px -12px rgba(0,0,0,.6); }
   .wr-half { min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: rgba(255,255,255,.16); color: #fff; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; } .wr-half:hover { background: rgba(255,255,255,.28); }
   .wr-stack > .card { margin-bottom: 18px; } .wr-good { color: #15803D; } .wr-warn { color: #9A5B05; } .wr-bad { color: #C0262D; } .wr-zero td { color: #94A3B8; background: #FAFBFC; }
-  .wr-h3 { display: flex; align-items: center; gap: 12px; margin: 6px 0 14px; font-size: 19px; color: var(--text-strong); } .wr-h3 span { padding: 6px 14px; border-radius: 999px; font-size: 14px; font-weight: 800; color: #fff; } .wr-h3 .sf { background: #16A34A; } .wr-h3 .pa { background: #E11D48; } .wr-h3 .all { background: #2F5FA8; } .wr-cour-tag { display: inline-block; padding: 3px 9px; border-radius: 8px; font-size: 12px; font-weight: 800; background: #DCFCE7; color: #166534; } .wr-cour-tag.Pathao { background: #FFE4E6; color: #9F1239; } .wr-cchip.on.SteadFast { background: #16A34A; border-color: #16A34A; } .wr-cchip.on.Pathao { background: #E11D48; border-color: #E11D48; }
+  .wr-h3 { display: flex; align-items: center; gap: 12px; margin: 6px 0 14px; font-size: 19px; color: var(--text-strong); } .wr-h3 span { padding: 6px 14px; border-radius: 999px; font-size: 14px; font-weight: 800; color: #fff; } .wr-h3 .sf { background: #16A34A; } .wr-h3 .pa { background: #E11D48; }
+  .wr-cgroup { margin-bottom: 8px; } .wr-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .wr-panel { --c: #16A34A; display: grid; gap: 14px; padding: 18px 20px; border: 1.5px solid var(--border); border-radius: 26px; background: #fff; font: inherit; text-align: left; cursor: pointer; box-shadow: 0 16px 34px -26px rgba(15,37,71,.5); transition: transform .25s var(--ease), box-shadow .25s, border-color .2s; } .wr-panel.pathao { --c: #E11D48; }
+  .wr-panel:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--c) 45%, #fff); } .wr-panel.on { border-color: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 18%, transparent), 0 22px 40px -24px var(--c); background: linear-gradient(170deg, #fff 55%, color-mix(in srgb, var(--c) 7%, #fff)); }
+  .wr-panel-top { display: flex; align-items: center; gap: 12px; } .wr-panel-top > span:nth-child(2) { flex: 1; } .wr-panel-top b { display: block; font-size: 17px; color: var(--text-strong); } .wr-panel-top small { font-size: 13px; font-weight: 700; color: var(--c); } .wr-panel-go { color: #94A3B8; transition: transform .2s; } .wr-panel.on .wr-panel-go { color: var(--c); transform: rotate(90deg); }
+  .wr-panel-nums { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; } .wr-panel-nums > span { padding: 10px 10px; border-radius: 14px; background: #F6F8FB; } .wr-panel-nums small { display: block; font-size: 11.5px; color: #5B6B80; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .wr-panel-nums b { display: block; font-family: var(--font-num); font-size: 20px; color: var(--text-strong); }
+  .wr-panel-nums .g b { color: #15803D; } .wr-panel-nums .r b { color: #C0262D; } .wr-panel-nums .b b { color: #1D4ED8; } .wr-panel-nums .rr { background: #fff; border: 1.5px dashed #CBD5E1; } .wr-panel-nums .rr.good b { color: #15803D; } .wr-panel-nums .rr.warn b { color: #9A5B05; } .wr-panel-nums .rr.bad b { color: #C0262D; }
+  .wr-panel-msg { padding: 14px; border-radius: 14px; background: #F1F4F8; color: #475569; font-weight: 600; } .wr-panel-msg.bad { background: #FDECEC; color: #A11919; }
+  .wr-detail { padding-top: 6px; border-top: 2px dashed #D5DEEA; } .wr-h3 .all { background: #2F5FA8; } .wr-cour-tag { display: inline-block; padding: 3px 9px; border-radius: 8px; font-size: 12px; font-weight: 800; background: #DCFCE7; color: #166534; } .wr-cour-tag.Pathao { background: #FFE4E6; color: #9F1239; } .wr-cchip.on.SteadFast { background: #16A34A; border-color: #16A34A; } .wr-cchip.on.Pathao { background: #E11D48; border-color: #E11D48; }
   .wr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; margin-bottom: 18px; }
   .wr-kb { padding: 20px 22px 18px; border-radius: 28px; background: #fff; border: 1px solid var(--border); box-shadow: 0 18px 40px -28px rgba(15,37,71,.45); } .wr-kb > header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; } .wr-kb > header > div { flex: 1; min-width: 0; } .wr-kb > header b { display: block; font-size: 18px; color: var(--text-strong); } .wr-kb > header small { font-size: 13.5px; color: var(--muted); }
   .wr-kb-logo { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; background: #FBE5E6; font-weight: 800; color: #3A4049; } .wr-kb.sr .wr-kb-logo { background: #E5E8EC; } .wr-kb-logo img { width: 70%; }
@@ -506,6 +559,6 @@ export const REPORT_CSS = `
   .wr button:focus-visible { outline: 3px solid #9CC2FF; outline-offset: 2px; }
   @media (max-width: 1320px) { .wr-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 1100px) { .wr-two, .wr-two.wide { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 760px) { .wr-kpis { grid-template-columns: minmax(0, 1fr); } .wr-kb { padding: 16px; border-radius: 22px; } .wr-kb-rate { width: 56px; height: 56px; } .wr-items { padding: 12px; } .wr-items > div { grid-template-columns: 32px 1fr auto; } .wr-items-sz { grid-column: 1 / -1; } .wr-items em { display: none; } .wr-rank button { grid-template-columns: 34px 1fr auto; } .wr-rank-bar { grid-column: 1 / -1; order: 5; } .wr-views { margin-top: 0; } .wr-views button { padding: 0 13px; font-size: 14px; } .wr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 18px; background: #DDE5F0; } .wr-switch button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-weight: 700; cursor: pointer; } .wr-switch button.on { background: #fff; color: #1F4B8F; box-shadow: var(--shadow); }
+  @media (max-width: 760px) { .wr-panels { grid-template-columns: minmax(0, 1fr); } .wr-panel-nums { grid-template-columns: repeat(3, minmax(0, 1fr)); } .wr-kpis { grid-template-columns: minmax(0, 1fr); } .wr-kb { padding: 16px; border-radius: 22px; } .wr-kb-rate { width: 56px; height: 56px; } .wr-items { padding: 12px; } .wr-items > div { grid-template-columns: 32px 1fr auto; } .wr-items-sz { grid-column: 1 / -1; } .wr-items em { display: none; } .wr-rank button { grid-template-columns: 34px 1fr auto; } .wr-rank-bar { grid-column: 1 / -1; order: 5; } .wr-views { margin-top: 0; } .wr-views button { padding: 0 13px; font-size: 14px; } .wr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 18px; background: #DDE5F0; } .wr-switch button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-weight: 700; cursor: pointer; } .wr-switch button.on { background: #fff; color: #1F4B8F; box-shadow: var(--shadow); }
     .wr-top { padding: 18px 14px; border-radius: 26px; } .wr-head h2 { font-size: 25px; } .wr-pills { width: 100%; } .wr-pills button { flex: 1 0 auto; padding: 0 11px; font-size: 13.5px; } .wr-step, .wr-acts, .wr-dates { width: 100%; } .wr-step b { flex: 1; } .wr-acts button { flex: 1; justify-content: center; } .wr-dates .input { flex: 1; width: auto; min-width: 0; } .wr-cards { gap: 10px; } .wr-cards > * { flex-direction: column; align-items: flex-start; gap: 9px; padding: 14px; border-radius: 18px; } .wr-cards b { font-size: 19px; } .wr-ic { width: 40px; height: 40px; } }
 `;
