@@ -7,11 +7,14 @@ import { BRANDS, CANCELLED, RETURNED, normCourier, isFinal, normBrand, brandOf, 
 
 const DB = 'https://ndaxzdzkotubloaehpqe.supabase.co/rest/v1/tasks';
 const DB_KEY = 'sb_publishable_SyY1YxpTqsdD0-azaXRQiw_yJMnC4bO'; // same public key the ERP page uses
-// Only the fingerprint of the sync key is kept here; the key itself is held by the shop website.
-const KEY_SHA256 = 'a70bc7e79f21df0d166a989428c826e26b2cd3e9890a083b59f20a7ac40cd37a';
+// Only the fingerprints of the sync keys are kept here; each key is held by the system that sends orders.
+const KEY_SHA256 = [
+  'a70bc7e79f21df0d166a989428c826e26b2cd3e9890a083b59f20a7ac40cd37a', // shop website
+  'c947eba1a75125e9ab5daecc470346d738f12f63e1ddc403a205bbf4cb738d97', // Akash order system (Vercel env ERP_SYNC_KEY of akash-admin)
+];
 
 const dbHeaders = { apikey: DB_KEY, Authorization: `Bearer ${DB_KEY}`, 'Content-Type': 'application/json' };
-export const keyOk = (key) => timingSafeEqual(createHash('sha256').update(String(key || '')).digest(), Buffer.from(KEY_SHA256, 'hex'));
+export const keyOk = (key) => { const got = createHash('sha256').update(String(key || '')).digest(); return KEY_SHA256.some((h) => timingSafeEqual(got, Buffer.from(h, 'hex'))); };
 const dhakaDay = () => new Date(Date.now() + 6 * 3600e3).toISOString().slice(0, 10);
 
 // Same code on two lines becomes one line; order of sizes does not matter when comparing
@@ -63,7 +66,7 @@ export async function syncOne(o) {
   if (!brand) return fail(`brand must be "${BRANDS[0]}" or "${BRANDS[1]}"`);
   if (!/^[A-Z0-9][A-Z0-9_/-]{0,39}$/.test(invoice)) return fail('invoice is missing or has unusual characters');
   const status = String(o.status ?? '');
-  const base = { date: dhakaDay(), brand, source: 'Website', by: 'Auto sync' };
+  const base = { date: dhakaDay(), brand, source: 'Website', by: String(o.by || 'Auto sync').replace(/[^\w .'-]/g, '').slice(0, 40) || 'Auto sync' };
   const active = await currentOrder(brand, invoice);
   if (CANCELLED.test(status)) {
     if (!active) return { invoice, ok: true, result: 'nothing to put back' };
