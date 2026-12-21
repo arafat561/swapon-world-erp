@@ -85,3 +85,24 @@ export function reportPage(p) {
   </body></html>`;
 }
 export const sizesOfRows = (rows, ch) => rows.flatMap((r) => Object.keys(r[ch].sizes).filter((s) => r[ch].sizes[s]));
+
+// Pieces and orders the warehouse handed to each courier, per day or per month (online orders only)
+export function courierSplit(ws, from, to, by = 'day') {
+  const names = {}; const rows = {};
+  ws.forEach((w) => w.moves.forEach((m) => {
+    if (m.type !== 'sale' || m.void || !m.date || m.date < from || m.date > to) return;
+    const k = by === 'month' ? m.date.slice(0, 7) : m.date;
+    const c = m.courier || '';
+    const row = rows[k] = rows[k] || { key: k, qty: 0, orders: new Set(), by: {} };
+    const x = row.by[c] = row.by[c] || { qty: 0, orders: new Set() };
+    const id = `${w.brand}|${m.id}|${m.orderNo}`;
+    row.qty += m.qty; row.orders.add(id); x.qty += m.qty; x.orders.add(id);
+    const t = names[c] = names[c] || { name: c, qty: 0, orders: new Set() };
+    t.qty += m.qty; t.orders.add(id);
+  }));
+  const count = (o) => ({ ...o, orders: o.orders.size });
+  return {
+    couriers: Object.values(names).map(count).sort((a, b) => !a.name - !b.name || b.qty - a.qty),
+    rows: Object.values(rows).map((r) => ({ ...count(r), by: Object.fromEntries(Object.entries(r.by).map(([k, v]) => [k, count(v)])) })).sort((a, b) => b.key.localeCompare(a.key)),
+  };
+}

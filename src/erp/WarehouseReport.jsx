@@ -3,7 +3,7 @@ import { Banknote, ShoppingCart, Undo2, Ban, Store, Building2, Gift, PackageChec
 import { useERP, Card, SectionHead, fmtNum, downloadCsv } from './core.jsx';
 import { useWarehouse, Count, en, pName, sizeLabel, codesText, pcs, tk } from './Stock.jsx';
 import { BRANDS, normCode, sortSizes } from './stock.js';
-import { buildReport, periodOf, addDays, daysIn, sizesOfRows, reportPage } from './report.js';
+import { buildReport, periodOf, addDays, daysIn, sizesOfRows, reportPage, courierSplit } from './report.js';
 import { printPage } from './labels.js';
 
 // SteadFast's own figures for the parcels booked in the period: delivered, partial, returned …
@@ -78,7 +78,129 @@ function DayChart({ r, from, to }) {
   );
 }
 
-export function WarehouseReport() {
+// The report has four pages; the menu on the left and the tabs at the top both switch between them
+export const REPORT_VIEWS = [['overview', 'Overview', 'Warehouse report'], ['courier', 'Courier report', 'Courier report'], ['sales', 'Best sellers', 'Best sellers'], ['dispatch', 'Sent to couriers', 'Sent to couriers']];
+const ratio = (back, done) => (done > 0 ? Math.round((back / done) * 100) : null);
+const pctText = (v) => (v === null ? '—' : `${v}%`);
+
+// SteadFast, day by day: booked, delivered, partial, returned and the return ratio
+function SteadfastDaily({ brands, from, to }) {
+  const [res, setRes] = useState({ loading: true });
+  const long = daysIn(from, to) > 31;
+  useEffect(() => {
+    if (long) return undefined;
+    let live = true;
+    setRes({ loading: true });
+    fetch(`/api/courier?from=${from}&to=${to}&daily=1`).then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then(j => { if (live) setRes({ data: j.daily }); }).catch(() => { if (live) setRes({ failed: true }); });
+    return () => { live = false; };
+  }, [from, to, long]);
+  const n = (d, k) => d.outcomes[k]?.count || 0;
+  return (
+    <Card>
+      <SectionHead icon={CalendarDays} title="SteadFast, day by day" sub="Parcels counted on the day they were booked. Return ratio = returned ÷ parcels that are finished (delivered, partial or returned)." />
+      {long ? <div className="x-empty">Choose 31 days or fewer to see every day</div> : res.failed ? <div className="x-empty">SteadFast could not be read right now</div> : (
+        <div className="wr-sf one">{brands.map(b => {
+          const x = res.data?.[b];
+          const days = x?.days || [];
+          const sum = (k) => days.reduce((a, d) => a + n(d, k), 0);
+          const row = (cells, key, cls) => <tr key={key} className={cls}>{cells.map((c, i) => <td key={i} className={i ? 'num' : ''} style={i ? undefined : { whiteSpace: 'nowrap' }}>{c}</td>)}</tr>;
+          const cells = (label, get) => { const done = get('delivered') + get('partial') + get('cancelled'); const rr = ratio(get('cancelled'), done); return [label, fmtNum(get('total')), fmtNum(get('delivered')), fmtNum(get('partial')), fmtNum(get('cancelled')), fmtNum(get('pending') + get('approval')), <b key="r" className={rr === null ? '' : rr >= 20 ? 'wr-bad' : rr >= 12 ? 'wr-warn' : 'wr-good'}>{pctText(rr)}</b>]; };
+          return (
+            <div key={b} className="wr-sf-brand">
+              <div className="wr-sf-head"><b>{b}</b></div>
+              {!x ? <div className="w-muted">{res.loading ? 'Loading…' : '—'}</div> : !x.connected ? <div className="wr-sf-off">Not connected yet</div> : x.error ? <div className="wr-sf-off bad">{x.error}</div> : (
+                <div className="table-wrap wr-days"><table className="erp-table"><thead><tr><th>Date</th><th className="num">Booked</th><th className="num">Delivered</th><th className="num">Partial</th><th className="num">Returned</th><th className="num">On the way</th><th className="num">Return ratio</th></tr></thead>
+                  <tbody>{days.map(d => row(cells(<><b>{day(d.date)}</b> <span className="w-muted">{weekday(d.date)}</span></>, k => n(d, k)), d.date))}</tbody>
+                  <tfoot>{row(cells('Total', sum), 'total')}</tfoot></table></div>
+              )}
+            </div>
+          );
+        })}</div>
+      )}
+    </Card>
+  );
+}
+
+function PathaoPanel({ brands }) {
+  return (
+    <Card>
+      <SectionHead icon={Truck} title="Pathao" sub="Delivered, partial and returned parcels from Pathao" />
+      <div className="wr-sf">{brands.map(b => <div key={b} className="wr-sf-brand"><div className="wr-sf-head"><b>{b}</b></div><div className="wr-sf-off">Not connected yet — being set up</div></div>)}</div>
+    </Card>
+  );
+}
+
+// Which categories and codes sold most online in the period
+function BestSellers({ r, ws, name, sortBy, setSortBy }) {
+  const [cat, setCat] = useState('all');
+  const [shown, setShown] = useState(50);
+  const val = (x) => (sortBy === 'taka' ? x.online.value - x.back.value : x.online.qty - x.back.qty);
+  const sold = r.rows.filter(x => x.online.qty);
+  const cats = Object.values(sold.reduce((a, x) => { const k = name(x); const c = a[k] = a[k] || { name: k, qty: 0, back: 0, value: 0, codes: [] }; c.qty += x.online.qty; c.back += x.back.qty; c.value += x.online.value - x.back.value; c.codes.push(x); return a; }, {}))
+    .map(c => ({ ...c, net: sortBy === 'taka' ? c.value : c.qty - c.back, top: [...c.codes].sort((a, b) => val(b) - val(a))[0] })).sort((a, b) => b.net - a.net);
+  const totalNet = cats.reduce((a, c) => a + c.net, 0);
+  const list = sold.filter(x => cat === 'all' || name(x) === cat).sort((a, b) => val(b) - val(a) || b.online.qty - a.online.qty);
+  const size = (x) => { const e = Object.entries(x.online.sizes).sort((a, b) => b[1] - a[1])[0]; return e ? `${sizeLabel(e[0])} (${fmtNum(e[1])})` : '—'; };
+  const show = (v) => (sortBy === 'taka' ? money(v) : `${fmtNum(v)} pcs`);
+  return (
+    <>
+      <Card>
+        <SectionHead icon={Shirt} title="Categories" sub={sortBy === 'taka' ? 'Online sale minus returns, in taka' : 'Pieces sold online, minus returns'} right={<div className="w-chips">{[['pcs', 'By pieces'], ['taka', 'By taka']].map(([k, l]) => <button key={k} type="button" aria-pressed={sortBy === k} className={`x-chip ${sortBy === k ? 'on' : ''}`} onClick={() => setSortBy(k)}>{l}</button>)}</div>} />
+        {cats.length === 0 ? <div className="x-empty">No online sale in this period</div> : <div className="wr-rank">{cats.map((c, i) => (
+          <button key={c.name} type="button" aria-pressed={cat === c.name} className={cat === c.name ? 'on' : ''} onClick={() => { setCat(cat === c.name ? 'all' : c.name); setShown(50); }}>
+            <span className="wr-rank-no">{i + 1}</span>
+            <span className="wr-rank-name"><b>{c.name}</b><small>Top code {c.top.code} • {codesText(c.codes.length)}{c.back ? ` • ${fmtNum(c.back)} returned` : ''}</small></span>
+            <span className="wr-rank-bar"><i style={{ width: `${totalNet > 0 ? Math.max(2, (c.net / totalNet) * 100) : 0}%` }} /></span>
+            <span className="wr-rank-val"><b>{show(c.net)}</b><small>{totalNet > 0 ? `${Math.round((c.net / totalNet) * 100)}%` : ''}</small></span>
+          </button>
+        ))}</div>}
+      </Card>
+      <Card>
+        <SectionHead icon={Banknote} title={cat === 'all' ? 'Codes, best first' : `${cat}: codes, best first`} sub={cat === 'all' ? 'Click a category above to see only its codes' : 'Click the category again to see all codes'} />
+        <div className="table-wrap w-full"><table className="erp-table w-stock wr-best"><thead><tr><th className="num">#</th><th>Code</th><th>Category</th><th className="num">Sold</th><th className="num">Returned</th><th className="num">Net pieces</th><th className="num">Net sale</th><th>Best size</th><th className="num">In stock now</th></tr></thead>
+          <tbody>{list.length === 0 ? <tr><td colSpan={9} className="empty">No online sale in this period</td></tr> : list.slice(0, shown).map((x, i) => (
+            <tr key={x.key}><td className="num"><span className={`wr-medal m${i + 1}`}>{i + 1}</span></td><td className="w-codecell">{x.code}</td><td>{name(x)}</td><td className="num">{fmtNum(x.online.qty)}</td><td className="num">{x.back.qty ? fmtNum(x.back.qty) : '·'}</td><td className="num w-total">{fmtNum(x.online.qty - x.back.qty)}</td><td className="num"><b>{money(x.online.value - x.back.value)}</b></td><td>{size(x)}</td><td className="num">{fmtNum(ws.find(w => w.brand === x.brand)?.byCode[x.code]?.stock || 0)}</td></tr>
+          ))}</tbody></table></div>
+        {list.length > shown && <button type="button" className="btn btn-ghost w-more" onClick={() => setShown(shown + 50)}>Show 50 more, {fmtNum(list.length - shown)} left</button>}
+      </Card>
+    </>
+  );
+}
+
+// How many pieces and orders the warehouse gave to each courier: the period day by day, and the last 12 months
+function CourierDispatch({ ws, from, to }) {
+  const { todayStr } = useERP();
+  const d = courierSplit(ws, from, to, 'day');
+  const yStart = (() => { const [y, m] = todayStr.split('-').map(Number); const x = new Date(y, m - 12, 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-01`; })();
+  const mo = courierSplit(ws, yStart, todayStr, 'month');
+  const all = d.couriers.reduce((a, c) => a + c.qty, 0);
+  const cname = (c) => c || 'Not entered';
+  const table = (split, label, first) => {
+    const names = split.couriers.map(c => c.name);
+    return split.rows.length === 0 ? <div className="x-empty">No online order in this period</div> : (
+      <div className="table-wrap wr-days"><table className="erp-table"><thead><tr><th>{first}</th>{names.map(c => <th key={c} className="num">{cname(c)}</th>)}<th className="num">Total pieces</th><th className="num">Orders</th></tr></thead>
+        <tbody>{split.rows.map(r => <tr key={r.key}><td style={{ whiteSpace: 'nowrap' }}>{label(r.key)}</td>{names.map(c => <td key={c} className="num">{r.by[c] ? <>{fmtNum(r.by[c].qty)} <small className="w-muted">({fmtNum(r.by[c].orders)})</small></> : '·'}</td>)}<td className="num"><b>{fmtNum(r.qty)}</b></td><td className="num">{fmtNum(r.orders)}</td></tr>)}</tbody>
+        <tfoot><tr><td>Total</td>{split.couriers.map(c => <td key={c.name} className="num">{fmtNum(c.qty)} <small>({fmtNum(c.orders)})</small></td>)}<td className="num">{fmtNum(split.couriers.reduce((a, c) => a + c.qty, 0))}</td><td className="num">{fmtNum(split.rows.reduce((a, r) => a + r.orders, 0))}</td></tr></tfoot></table></div>
+    );
+  };
+  return (
+    <>
+      <div className="wr-disp">{d.couriers.length === 0 ? <Card><div className="x-empty">No online order in this period</div></Card> : d.couriers.map(c => (
+        <div key={c.name} className={`wr-disp-card ${c.name ? '' : 'none'}`}><span><Truck size={20} /></span><small>{cname(c.name)}</small><b><Count value={c.qty} /> pcs</b><em>{plural(c.orders, 'order', 'orders')} • {all ? Math.round((c.qty / all) * 100) : 0}%</em><i><u style={{ width: `${all ? (c.qty / all) * 100 : 0}%` }} /></i></div>
+      ))}</div>
+      <Card>
+        <SectionHead icon={CalendarDays} title="Day by day" sub="Pieces given to each courier, orders in brackets" />
+        {table(d, k => <><b>{day(k)}</b> <span className="w-muted">{weekday(k)}</span></>, 'Date')}
+      </Card>
+      <Card>
+        <SectionHead icon={CalendarDays} title="Month by month" sub="The last 12 months, whatever period is chosen above" />
+        {table(mo, k => <b>{new Date(`${k}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</b>, 'Month')}
+      </Card>
+    </>
+  );
+}
+
+export function WarehouseReport({ view = 'overview', onView = () => {} }) {
   const { workDate, todayStr, currentUser } = useERP();
   const all = useWarehouse();
   const [brand, setBrand] = useState(() => pick('swerp_rep_brand', v => (BRANDS.includes(v) ? v : 'all')));
@@ -88,6 +210,7 @@ export function WarehouseReport() {
   const [channel, setChannel] = useState('out');
   const [q, setQ] = useState('');
   const [shown, setShown] = useState(150);
+  const [sortBy, setSortBy] = useState('pcs');
   const table = useRef(null);
   useEffect(() => { setEnd(workDate); }, [workDate]);
   useEffect(() => { setShown(150); }, [channel, q, brand, kind, end]);
@@ -100,6 +223,8 @@ export function WarehouseReport() {
   const period = kind === 'month' ? new Date(`${p.from}T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : p.from === p.to ? `${weekday(p.to)}, ${day(p.to, true)}` : `${day(p.from, p.from.slice(0, 4) !== p.to.slice(0, 4))} – ${day(p.to, true)}`;
   const step = (dir) => { if (kind === 'month') { const [y, m] = end.split('-').map(Number); const d = new Date(y, m - 1 + dir, 1); setEnd(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`); } else setEnd(addDays(end, dir * { day: 1, week: 7, half: 15 }[kind])); };
   const last = p.to >= todayStr;
+  // Quick choices for the first and second half of the month
+  const half = (() => { const [y, m] = end.split('-').map(Number); const lastDay = new Date(y, m, 0).getDate(); const mm = `${y}-${String(m).padStart(2, '0')}`; const short = new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'short' }); return [[`1–15 ${short}`, `${mm}-01`, `${mm}-15`], [`16–${lastDay} ${short}`, `${mm}-16`, `${mm}-${lastDay}`]].map(([l, f, t2]) => [l, f, t2 > todayStr ? todayStr : t2]).filter(([, f]) => f <= todayStr); })();
   const change = before.net > 0 ? Math.round(((r.net - before.net) / before.net) * 100) : null;
   const show = (ch) => { setChannel(ch); setQ(''); requestAnimationFrame(() => table.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
 
@@ -158,28 +283,48 @@ export function WarehouseReport() {
       ],
     }));
   };
+  const best = () => r.rows.filter(x => x.online.qty).sort((a, b) => (sortBy === 'taka' ? (b.online.value - b.back.value) - (a.online.value - a.back.value) : (b.online.qty - b.back.qty) - (a.online.qty - a.back.qty)));
+  const excelBest = () => downloadCsv(`best-sellers-${p.from}-to-${p.to}.csv`, ['Rank', 'Brand', 'Category', 'Code', 'Sold', 'Returned', 'Net pieces', 'Net sale (Tk)'], best().map((x, i) => [i + 1, x.brand, pName(x.product), x.code, x.online.qty, x.back.qty, x.online.qty - x.back.qty, Math.round(x.online.value - x.back.value)]));
+  const paperBest = () => {
+    const list = best();
+    const cats = Object.values(list.reduce((a, x) => { const k = name(x); const c = a[k] = a[k] || { k, qty: 0, value: 0, n: 0 }; c.qty += x.online.qty - x.back.qty; c.value += x.online.value - x.back.value; c.n += 1; return a; }, {})).sort((a, b) => (sortBy === 'taka' ? b.value - a.value : b.qty - a.qty));
+    printPage(reportPage({
+      title: `Best sellers${brand === 'all' ? '' : ` — ${brand}`}`, period, logo: brand === BRANDS[1] ? '' : `${window.location.origin}/brand/logo-dark.png`,
+      made: `Printed ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })} by ${currentUser.name}`,
+      summary: [['Online sale', money(t.online.value)], ['Pieces sold', fmtNum(t.online.qty)], ['Returned', fmtNum(t.back.qty)], ['Net sale', money(r.net)]],
+      tables: [
+        { title: 'Categories', head: ['#', 'Category', 'Codes', 'Net pieces', 'Net sale'], left: 2, rows: cats.map((c, i) => ({ cells: [i + 1, c.k, c.n, fmtNum(c.qty), money(c.value)] })) },
+        { title: 'Codes, best first', head: ['#', 'Code', 'Category', 'Sold', 'Returned', 'Net pieces', 'Net sale'], left: 3, rows: list.map((x, i) => ({ cells: [i + 1, x.code, name(x), fmtNum(x.online.qty), fmtNum(x.back.qty), fmtNum(x.online.qty - x.back.qty), money(x.online.value - x.back.value)] })) },
+      ],
+    }));
+  };
   const excel = () => downloadCsv(`warehouse-report-${p.from}-to-${p.to}.csv`, ['Brand', 'Category', 'Code', ...cols.map(sizeLabel), ...tailHead, `${worthHead} (Tk)`], rows.map(x => [x.brand, pName(x.product), x.code, ...cols.map(z => x[channel].sizes[z] || ''), ...tail([x]), Math.round(worth(x))]));
 
   return (
     <div className="wr">
       <section className="wr-top">
         <div className="wr-head">
-          <div><h2>Warehouse report</h2><p>{period}</p></div>
+          <div><h2>{REPORT_VIEWS.find(v => v[0] === view)[2]}</h2><p>{period}</p></div>
           <div className="wr-pills" role="group" aria-label="Brand">{[['all', 'Both brands'], ...BRANDS.map(b => [b, b])].map(([k, l]) => <button key={k} type="button" aria-pressed={brand === k} className={brand === k ? 'on' : ''} onClick={() => { setBrand(k); keep('swerp_rep_brand', k); }}>{l}</button>)}</div>
         </div>
+        <nav className="wr-views" aria-label="Reports">{REPORT_VIEWS.map(([k, l]) => <button key={k} type="button" aria-current={view === k ? 'page' : undefined} className={view === k ? 'on' : ''} onClick={() => onView(k)}>{l}</button>)}</nav>
         <div className="wr-head">
           <div className="wr-pills" role="group" aria-label="Period">{PERIODS.map(([k, l]) => <button key={k} type="button" aria-pressed={kind === k} className={kind === k ? 'on' : ''} onClick={() => { setKind(k); keep('swerp_rep_period', k); }}>{l}</button>)}</div>
           {kind === 'custom'
-            ? <div className="wr-dates"><input type="date" className="input" aria-label="From" max={todayStr} value={custom.from} onChange={e => e.target.value && setCustom({ ...custom, from: e.target.value })} /><span>to</span><input type="date" className="input" aria-label="To" max={todayStr} value={custom.to} onChange={e => e.target.value && setCustom({ ...custom, to: e.target.value })} /></div>
+            ? <div className="wr-dates"><input type="date" className="input" aria-label="From" max={todayStr} value={custom.from} onChange={e => e.target.value && setCustom({ ...custom, from: e.target.value })} /><span>to</span><input type="date" className="input" aria-label="To" max={todayStr} value={custom.to} onChange={e => e.target.value && setCustom({ ...custom, to: e.target.value })} />{half.map(([l, f, t2]) => <button key={l} type="button" className="wr-half" onClick={() => setCustom({ from: f, to: t2 })}>{l}</button>)}</div>
             : <div className="wr-step"><button type="button" aria-label="Earlier" onClick={() => step(-1)}><ChevronLeft size={18} /></button><b>{period}</b><button type="button" aria-label="Later" disabled={last} onClick={() => step(1)}><ChevronRight size={18} /></button></div>}
-          <div className="wr-acts"><button type="button" onClick={paper}><Printer size={16} /> Print / PDF</button><button type="button" onClick={excel}><Download size={16} /> Excel</button></div>
+          {(view === 'overview' || view === 'sales') && <div className="wr-acts"><button type="button" onClick={view === 'sales' ? paperBest : paper}><Printer size={16} /> Print / PDF</button><button type="button" onClick={view === 'sales' ? excelBest : excel}><Download size={16} /> Excel</button></div>}
         </div>
-        <div className="wr-cards">{cards.map(([label, value, sub, Icon, tone, ch]) => {
+        {view === 'overview' && <div className="wr-cards">{cards.map(([label, value, sub, Icon, tone, ch]) => {
           const body = <><span className={`wr-ic ${tone}`}><Icon size={23} /></span><span><small>{label}</small><b>{value}</b><em>{sub}</em></span></>;
           return ch ? <button key={label} type="button" onClick={() => show(ch)}>{body}</button> : <div key={label}>{body}</div>;
-        })}</div>
+        })}</div>}
       </section>
 
+      {view === 'courier' && <><div className="wr-anchor"><CourierResults brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /></div><div className="wr-anchor"><SteadfastDaily brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /></div><div className="wr-anchor"><PathaoPanel brands={brand === 'all' ? BRANDS : [brand]} /></div></>}
+      {view === 'sales' && <div className="wr-stack"><BestSellers r={r} ws={ws} name={name} sortBy={sortBy} setSortBy={setSortBy} /></div>}
+      {view === 'dispatch' && <div className="wr-stack"><CourierDispatch ws={ws} from={p.from} to={p.to} /></div>}
+      {view === 'overview' && <>
       {r.noPrice.length > 0 && <div className="wr-note"><AlertTriangle size={17} /><span>No price is set for <b>{r.noPrice.slice(0, 6).join(', ')}{r.noPrice.length > 6 ? ` and ${r.noPrice.length - 6} more` : ''}</b>, so their sale counts as ৳0. Set it with Edit on the Stock page and this report corrects itself.</span></div>}
 
       <div className="wr-two">
@@ -196,8 +341,6 @@ export function WarehouseReport() {
           )}
         </Card>
       </div>
-
-      <div className="wr-anchor"><CourierResults brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /></div>
 
       <div ref={table} className="wr-anchor">
         <Card>
@@ -234,6 +377,7 @@ export function WarehouseReport() {
           {r.places.length === 0 ? <div className="x-empty">Nothing went there in this period</div> : <div className="wr-places">{r.places.map(x => <div key={`${x.channel}${x.name}`}><span>{WHERE[x.channel]}</span><b>{en(x.name) || '—'}</b><strong><Count value={x.qty} /> pcs</strong></div>)}</div>}
         </Card>
       </div>
+      </>}
     </div>
   );
 }
@@ -255,14 +399,22 @@ export const REPORT_CSS = `
   .wr .erp-table th, .wr .erp-table td { padding-left: 10px; padding-right: 10px; } .wr-chan { margin-bottom: 14px; } .wr tfoot td { font-weight: 800; background: #E9EEF5; }
   .wr-cat td { background: #E3EDFB !important; color: #1E3A63; font-weight: 800; font-size: 14px; } .wr-days { max-height: 420px; overflow: auto; }
   .wr-places > div { display: grid; grid-template-columns: 100px 1fr auto; gap: 12px; align-items: center; padding: 13px 4px; border-bottom: 1px solid #EEF2F7; font-size: 14.5px; } .wr-places span:first-child { color: var(--muted); font-size: 13.5px; } .wr-places strong { font-family: var(--font-num); } .wr-places strong span { color: inherit !important; font-size: inherit !important; }
-  .wr-sf { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; } .wr-sf-brand { padding: 16px 18px; border: 1px solid var(--border); border-radius: 20px; background: #FAFBFD; }
+  .wr-sf { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; } .wr-sf.one { grid-template-columns: minmax(0, 1fr); } .wr-sf-brand { padding: 16px 18px; border: 1px solid var(--border); border-radius: 20px; background: #FAFBFD; }
   .wr-sf-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 15.5px; } .wr-sf-head small { font-weight: 500; font-size: 13.5px; color: var(--muted); } .wr-sf-head span { font-size: 13.5px; color: var(--muted); } .wr-sf-head span b { color: #15803D; font-size: 15px; }
   .wr-sf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; } .wr-sf-o { padding: 12px 14px; border-radius: 16px; background: #fff; border: 1px solid var(--border); } .wr-sf-o small { display: block; font-size: 13px; color: var(--muted); } .wr-sf-o b { display: block; font-family: var(--font-num); font-size: 24px; line-height: 1.25; } .wr-sf-o em { font-style: normal; font-size: 12.5px; color: var(--muted); }
   .wr-sf-o.green b { color: #15803D; } .wr-sf-o.amber b { color: #9A5B05; } .wr-sf-o.red b { color: #C0262D; } .wr-sf-o.blue b { color: #1D4ED8; }
   .wr-sf-now { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; font-size: 13.5px; color: var(--muted); } .wr-sf-now b { color: var(--text-strong); } .wr-sf-off { padding: 14px; border-radius: 14px; background: #F1F4F8; color: #475569; font-weight: 600; } .wr-sf-off.bad { background: #FDECEC; color: #A11919; }
+  .wr-views { display: flex; gap: 6px; padding: 6px; margin: -4px 0 16px; border-radius: 18px; background: rgba(12,32,66,.28); overflow-x: auto; } .wr-views button { flex: 1 0 auto; min-height: 46px; padding: 0 18px; border: 0; border-radius: 13px; background: transparent; color: #fff; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; white-space: nowrap; } .wr-views button:hover { background: rgba(255,255,255,.14); } .wr-views button.on { background: #fff; color: #1F4B8F; box-shadow: 0 10px 20px -12px rgba(0,0,0,.6); }
+  .wr-half { min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: rgba(255,255,255,.16); color: #fff; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; } .wr-half:hover { background: rgba(255,255,255,.28); }
+  .wr-stack > .card { margin-bottom: 18px; } .wr-good { color: #15803D; } .wr-warn { color: #9A5B05; } .wr-bad { color: #C0262D; }
+  .wr-rank { display: grid; gap: 8px; } .wr-rank button { display: grid; grid-template-columns: 40px minmax(160px, 1.2fr) minmax(80px, 2fr) 130px; gap: 14px; align-items: center; padding: 12px 16px; border: 1px solid var(--border); border-radius: 16px; background: #fff; font: inherit; text-align: left; cursor: pointer; transition: border-color .2s, box-shadow .2s; } .wr-rank button:hover { border-color: #9BBBEA; } .wr-rank button.on { border-color: #2F6BD0; box-shadow: 0 0 0 3px rgba(47,107,208,.18); }
+  .wr-rank-no { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #E3EDFB; color: #1F4B8F; font-family: var(--font-num); font-weight: 800; } .wr-rank button:first-child .wr-rank-no { background: #F5C451; color: #5A3B00; } .wr-rank button:nth-child(2) .wr-rank-no { background: #D5DCE6; color: #334155; } .wr-rank button:nth-child(3) .wr-rank-no { background: #E9B98C; color: #5A2E06; }
+  .wr-rank-name b { display: block; font-size: 15px; color: var(--text-strong); } .wr-rank-name small { font-size: 12.5px; color: var(--muted); } .wr-rank-bar { height: 10px; border-radius: 10px; background: #EEF2F7; overflow: hidden; } .wr-rank-bar i { display: block; height: 100%; border-radius: 10px; background: #2F6BD0; transition: width .6s var(--ease); } .wr-rank-val { text-align: right; } .wr-rank-val b { display: block; font-family: var(--font-num); font-size: 16px; color: var(--text-strong); } .wr-rank-val small { color: var(--muted); }
+  .wr-medal { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 14px; background: #EEF2F7; font-weight: 800; font-family: var(--font-num); } .wr-medal.m1 { background: #F5C451; } .wr-medal.m2 { background: #D5DCE6; } .wr-medal.m3 { background: #E9B98C; }
+  .wr-disp { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; } .wr-disp-card { display: grid; gap: 3px; padding: 18px 20px; border-radius: 22px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); } .wr-disp-card > span { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 6px; border-radius: 50%; background: #DDEAFE; color: #1D4ED8; } .wr-disp-card.none > span { background: #E8EDF3; color: #64748B; } .wr-disp-card small { font-size: 14px; color: var(--muted); } .wr-disp-card b { font-family: var(--font-num); font-size: 26px; color: var(--text-strong); } .wr-disp-card b span { color: inherit !important; font-size: inherit !important; } .wr-disp-card em { font-style: normal; font-size: 13px; color: var(--muted); } .wr-disp-card i { height: 6px; margin-top: 8px; border-radius: 6px; background: #EEF2F7; overflow: hidden; } .wr-disp-card u { display: block; height: 100%; background: #2F6BD0; }
   .wr button:focus-visible { outline: 3px solid #9CC2FF; outline-offset: 2px; }
   @media (max-width: 1320px) { .wr-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 1100px) { .wr-two, .wr-two.wide { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 760px) { .wr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 18px; background: #DDE5F0; } .wr-switch button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-weight: 700; cursor: pointer; } .wr-switch button.on { background: #fff; color: #1F4B8F; box-shadow: var(--shadow); }
+  @media (max-width: 760px) { .wr-rank button { grid-template-columns: 34px 1fr auto; } .wr-rank-bar { grid-column: 1 / -1; order: 5; } .wr-views { margin-top: 0; } .wr-views button { padding: 0 13px; font-size: 14px; } .wr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 18px; background: #DDE5F0; } .wr-switch button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-weight: 700; cursor: pointer; } .wr-switch button.on { background: #fff; color: #1F4B8F; box-shadow: var(--shadow); }
     .wr-top { padding: 18px 14px; border-radius: 26px; } .wr-head h2 { font-size: 25px; } .wr-pills { width: 100%; } .wr-pills button { flex: 1 0 auto; padding: 0 11px; font-size: 13.5px; } .wr-step, .wr-acts, .wr-dates { width: 100%; } .wr-step b { flex: 1; } .wr-acts button { flex: 1; justify-content: center; } .wr-dates .input { flex: 1; width: auto; min-width: 0; } .wr-cards { gap: 10px; } .wr-cards > * { flex-direction: column; align-items: flex-start; gap: 9px; padding: 14px; border-radius: 18px; } .wr-cards b { font-size: 19px; } .wr-ic { width: 40px; height: 40px; } }
 `;

@@ -10,7 +10,7 @@ import SeniorAccounts from './erp/Accounts.jsx';
 import { TodayScore, GAME_CSS, GAME_DEPTS } from './erp/Gamify.jsx';
 import { FACTORY2_CSS } from './erp/Factory2.jsx';
 import { WarehouseDesk, STOCK_CSS } from './erp/Stock.jsx';
-import { WarehouseReport, REPORT_CSS } from './erp/WarehouseReport.jsx';
+import { WarehouseReport, REPORT_CSS, REPORT_VIEWS } from './erp/WarehouseReport.jsx';
 
 // Departments allowed to send tasks to other departments
 const ASSIGNER_IDS = ['dashboard', 'manager', 'head_sales', 'creative_it', 'admin', 'cc_coordinator'];
@@ -457,6 +457,7 @@ const ENTERPRISE_CSS = `
   .nav-item.active { background: var(--primary); color: #fff; font-weight: 700; }
   .nav-item.locked { color: #5B7092; }
   .nav-sub { display: grid; gap: 3px; margin: 4px 0 8px 19px; padding-left: 12px; border-left: 1.5px solid rgba(255,255,255,.18); } .nav-sub button { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border: 0; border-radius: 10px; background: transparent; color: #C5D1E3; font: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; } .nav-sub button:hover { background: rgba(255,255,255,.07); color: #fff; } .nav-sub button.on { background: rgba(255,255,255,.14); color: #fff; font-weight: 700; }
+  .nav-sub2 { display: grid; gap: 2px; margin: 2px 0 4px 17px; padding-left: 10px; border-left: 1.5px solid rgba(255,255,255,.14); } .nav-sub2 button { padding: 7px 10px; font-size: 12.5px; } .nav-sub2 button.on { background: rgba(255,255,255,.1); color: #fff; font-weight: 700; } .nav-sub > button.on[aria-expanded] { background: transparent; }
   .wr-switch { display: none; }
   .sidebar-foot { padding: 16px; border-top: 1px solid var(--navy-line); background: #081729; }
 
@@ -764,6 +765,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [activeDeptId, setActiveDeptId] = useState('dashboard');
   const [whView, setWhView] = useState('stock'); // the warehouse has two pages: stock and report
+  const [repView, setRepView] = useState('overview'); // and the report has four
   const [usernameInput, setUsernameInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -2091,7 +2093,7 @@ export default function App() {
                     </span>
                     {!canOpen && <Lock size={12} style={{ flexShrink: 0 }} />}
                   </button>
-                  {sub && <div className="nav-sub">{WH_VIEWS.map(([k, l, Icon]) => <button key={k} type="button" aria-current={whView === k ? 'page' : undefined} className={whView === k ? 'on' : ''} onClick={() => setWhView(k)}><Icon size={15} /> {l}</button>)}</div>}
+                  {sub && <div className="nav-sub">{WH_VIEWS.map(([k, l, Icon]) => <React.Fragment key={k}><button type="button" aria-current={whView === k && k === 'stock' ? 'page' : undefined} aria-expanded={k === 'report' ? whView === 'report' : undefined} className={whView === k ? 'on' : ''} onClick={() => setWhView(k)}><Icon size={15} /> {l}</button>{k === 'report' && whView === 'report' && <div className="nav-sub2">{REPORT_VIEWS.map(([rk, rl]) => <button key={rk} type="button" aria-current={repView === rk ? 'page' : undefined} className={repView === rk ? 'on' : ''} onClick={() => setRepView(rk)}>{rl}</button>)}</div>}</React.Fragment>)}</div>}
                   </React.Fragment>
                 );
               })}
@@ -2139,7 +2141,7 @@ export default function App() {
       <div className="main-col">
         <header className="topbar">
           <div className="crumbs">
-            <span>Swapon's World ERP</span><span>/</span><strong>{activeDeptObj.name}</strong>{activeDeptId === 'warehouse' && <><span>/</span><strong>{WH_VIEWS.find(v => v[0] === whView)[1]}</strong></>}
+            <span>Swapon's World ERP</span><span>/</span><strong>{activeDeptObj.name}</strong>{activeDeptId === 'warehouse' && <><span>/</span><strong>{WH_VIEWS.find(v => v[0] === whView)[1]}</strong>{whView === 'report' && <><span>/</span><strong>{REPORT_VIEWS.find(v => v[0] === repView)[1]}</strong></>}</>}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             {currentUser.id === 'dashboard' && <span className="badge blue" style={{ padding: '6px 14px' }}>👑 Boss Access{activeDeptId === 'warehouse' ? '' : ' — সব প্যানেল আনলকড'}</span>}
@@ -2890,7 +2892,7 @@ export default function App() {
               {activeDeptId === 'warehouse' && (
                 <>
                   <div className="wr-switch">{WH_VIEWS.map(([k, l, Icon]) => <button key={k} type="button" className={whView === k ? 'on' : ''} onClick={() => setWhView(k)}><Icon size={17} /> {l}</button>)}</div>
-                  {whView === 'report' ? <WarehouseReport /> : <WarehouseDesk />}
+                  {whView === 'report' ? <WarehouseReport view={repView} onView={setRepView} /> : <WarehouseDesk />}
                 </>
               )}
               </SafeArea>
