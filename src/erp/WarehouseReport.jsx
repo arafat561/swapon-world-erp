@@ -1,49 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, ShoppingCart, Undo2, Ban, Store, Building2, Gift, PackageCheck, Printer, Download, ChevronLeft, ChevronRight, Truck, Search, AlertTriangle, Shirt, CalendarDays, MapPin } from 'lucide-react';
+import { Banknote, ShoppingCart, Undo2, Ban, Store, Building2, Gift, PackageCheck, Printer, Download, ChevronLeft, ChevronRight, Truck, Search, AlertTriangle, Shirt, CalendarDays, MapPin, ClipboardList } from 'lucide-react';
 import { useERP, Card, SectionHead, fmtNum, downloadCsv } from './core.jsx';
 import { useWarehouse, Count, en, pName, sizeLabel, codesText, pcs, tk } from './Stock.jsx';
 import { BRANDS, normCode, sortSizes } from './stock.js';
 import { buildReport, periodOf, addDays, daysIn, sizesOfRows, reportPage, courierSplit } from './report.js';
 import { printPage } from './labels.js';
-
-// SteadFast's own figures for the parcels booked in the period: delivered, partial, returned …
-const OUTCOME = { delivered: ['Delivered', 'green'], partial: ['Partial delivery', 'amber'], partial_delivered: ['Partial delivery', 'amber'], cancelled: ['Returned', 'red'], pending: ['On the way', 'blue'], approval: ['Waiting approval', 'gray'], hold: ['On hold', 'gray'], in_review: ['In review', 'gray'], unknown: ['Unknown', 'gray'] };
-const NOW = { in_review: 'In review', delivery_processing: 'Being delivered', cod_processing: 'Money on the way', return_requests: 'Return requests' };
-const label = (k) => OUTCOME[k]?.[0] || NOW[k] || k.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
-function CourierResults({ brands, from, to }) {
-  const [res, setRes] = useState({ loading: true });
-  useEffect(() => {
-    let live = true;
-    setRes(r => ({ ...r, loading: true }));
-    fetch(`/api/courier?from=${from}&to=${to}`).then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then(j => { if (live) setRes({ data: j }); }).catch(() => { if (live) setRes({ failed: true }); });
-    return () => { live = false; };
-  }, [from, to]);
-  return (
-    <Card>
-      <SectionHead icon={Truck} title="SteadFast results" sub="How the parcels booked in this period turned out, straight from SteadFast" />
-      {res.failed ? <div className="x-empty">SteadFast could not be read right now. Try Refresh later.</div> : (
-        <div className="wr-sf">{brands.map(b => {
-          const x = res.data?.brands?.[b]?.steadfast;
-          const out = Object.entries(x?.outcomes || {}).filter(([k, v]) => k !== 'total' && v.count);
-          const all = x?.outcomes?.total?.count || out.reduce((a, [, v]) => a + v.count, 0);
-          const cod = x?.outcomes?.total?.cod || 0;
-          return (
-            <div key={b} className="wr-sf-brand">
-              <div className="wr-sf-head"><b>{b}{all > 0 && <small> {fmtNum(all)} parcels{cod ? `, ${money(cod)}` : ''}</small>}</b>{x?.successRate !== null && x?.successRate !== undefined && <span>Success rate <b>{x.successRate}%</b></span>}</div>
-              {!x ? <div className="w-muted">{res.loading ? 'Loading…' : '—'}</div>
-                : !x.connected ? <div className="wr-sf-off">Not connected yet</div>
-                  : x.error ? <div className="wr-sf-off bad">{x.error}</div>
-                    : <>
-                      {out.length === 0 ? <div className="w-muted">No SteadFast parcel booked in this period</div> : <div className="wr-sf-grid">{out.map(([k, v]) => <div key={k} className={`wr-sf-o ${OUTCOME[k]?.[1] || 'gray'}`}><small>{label(k)}</small><b>{fmtNum(v.count)}</b><em>{all ? `${Math.round((v.count / all) * 100)}%` : ''}{v.cod ? ` • ${money(v.cod)}` : ''}</em></div>)}</div>}
-                      {Object.keys(x.now || {}).length > 0 && <div className="wr-sf-now"><span>Right now:</span>{Object.entries(x.now).map(([k, v]) => <span key={k}>{label(k)} <b>{fmtNum(v.count)}</b></span>)}</div>}
-                    </>}
-            </div>
-          );
-        })}</div>
-      )}
-    </Card>
-  );
-}
 
 const PERIODS = [['day', 'Daily'], ['week', 'Weekly'], ['half', '15 days'], ['month', 'Monthly'], ['custom', 'Choose dates']];
 const CHANNELS = [['out', 'All that went out'], ['online', 'Online sale'], ['shop', 'To shops'], ['office', 'Head office'], ['other', 'Others'], ['back', 'Returned'], ['in', 'Received']];
@@ -80,8 +41,123 @@ function DayChart({ r, from, to }) {
 
 // The report has four pages; the menu on the left and the tabs at the top both switch between them
 export const REPORT_VIEWS = [['overview', 'Overview', 'Warehouse report'], ['courier', 'Courier report', 'Courier report'], ['sales', 'Best sellers', 'Best sellers'], ['dispatch', 'Sent to couriers', 'Sent to couriers']];
+
 const ratio = (back, done) => (done > 0 ? Math.round((back / done) * 100) : null);
 const pctText = (v) => (v === null ? '—' : `${v}%`);
+// SteadFast's own figures for the parcels booked in the period: delivered, partial, returned …
+const KPI = [['total', 'Booked', 'navy'], ['delivered', 'Delivered', 'green'], ['partial', 'Partial delivery', 'amber'], ['cancelled', 'Returned / cancelled', 'red'], ['pending', 'On the way', 'blue'], ['approval', 'Waiting approval', 'gray']];
+const NOW = { in_review: 'In review', delivery_processing: 'Being delivered', cod_processing: 'Money on the way', return_requests: 'Return requests' };
+const BRAND_TONE = { "Swapon's World": 'sw', 'Stone Rose': 'sr' };
+const finished = (o) => (o.delivered?.count || 0) + (o.partial?.count || 0) + (o.cancelled?.count || 0);
+const toneOf = (rr) => (rr === null ? '' : rr >= 20 ? 'bad' : rr >= 12 ? 'warn' : 'good');
+function useCourier(query) {
+  const [res, setRes] = useState({ loading: true });
+  useEffect(() => {
+    if (!query) return undefined;
+    let live = true;
+    setRes(r => ({ ...r, loading: true, failed: false }));
+    fetch(`/api/courier?${query}`).then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then(j => { if (live) setRes({ data: j }); }).catch(() => { if (live) setRes({ failed: true }); });
+    return () => { live = false; };
+  }, [query]);
+  return res;
+}
+function CourierResults({ brands, from, to }) {
+  const res = useCourier(`from=${from}&to=${to}`);
+  return (
+    <div className="wr-kpis">{brands.map(b => {
+      const x = res.data?.brands?.[b]?.steadfast;
+      const o = x?.outcomes || {};
+      const rr = ratio(o.cancelled?.count || 0, finished(o));
+      return (
+        <section key={b} className={`wr-kb ${BRAND_TONE[b]}`}>
+          <header><span className="wr-kb-logo">{b === BRANDS[0] ? <img src="/brand/mark-dark.png" alt="" /> : 'SR'}</span><div><b>{b}</b><small>SteadFast{o.total?.count ? ` • ${fmtNum(o.total.count)} parcels • ${money(o.total.cod)}` : ''}</small></div>{x?.successRate !== null && x?.successRate !== undefined && <span className="wr-kb-rate"><b>{x.successRate}%</b><small>success</small></span>}</header>
+          {res.failed ? <div className="wr-sf-off bad">SteadFast could not be read right now</div>
+            : !x ? <div className="wr-kb-wait">{res.loading ? 'Loading…' : '—'}</div>
+              : !x.connected ? <div className="wr-sf-off">Not connected yet</div>
+                : x.error ? <div className="wr-sf-off bad">{x.error}</div>
+                  : <>
+                    <div className="wr-kb-grid">
+                      {KPI.map(([k, l, t]) => { const v = o[k] || { count: 0, cod: 0 }; return <div key={k} className={`wr-kt ${t} ${v.count ? '' : 'zero'}`}><small>{l}</small><b>{fmtNum(v.count)}</b><em>{v.count && k !== 'total' && o.total?.count ? `${Math.round((v.count / o.total.count) * 100)}%` : ''}{v.cod ? `${v.count && k !== 'total' && o.total?.count ? ' • ' : ''}${money(v.cod)}` : v.count ? '' : 'none'}</em></div>; })}
+                      <div className={`wr-kt ratio ${toneOf(rr)}`}><small>Return ratio</small><b>{pctText(rr)}</b><em>{rr === null ? 'Nothing finished yet' : 'of finished parcels'}</em></div>
+                    </div>
+                    {Object.keys(x.now || {}).length > 0 && <div className="wr-kb-now"><span>Right now</span>{Object.entries(x.now).map(([k, v]) => <i key={k}>{NOW[k] || k} <b>{fmtNum(v.count)}</b></i>)}</div>}
+                  </>}
+        </section>
+      );
+    })}</div>
+  );
+}
+
+// Every parcel with its order number; a click shows what was in the order
+const PSTATUS = { delivered: ['Delivered', 'green'], partial: ['Partial', 'amber'], cancelled: ['Returned / cancelled', 'red'], way: ['On the way', 'blue'], approval: ['Waiting approval', 'gray'], review: ['In review', 'gray'] };
+const groupOf = (s) => (/approval_pending$/.test(s) ? 'approval' : s === 'delivered' ? 'delivered' : s === 'partial_delivered' ? 'partial' : s === 'cancelled' ? 'cancelled' : s === 'in_review' ? 'review' : 'way');
+const invKey = (v) => normCode(v).replace(/^#/, '');
+function ParcelList({ brands, from, to, ws }) {
+  const long = daysIn(from, to) > 62;
+  const res = useCourier(long ? null : `from=${from}&to=${to}&list=1`);
+  const [st, setSt] = useState('all');
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(null);
+  const [shown, setShown] = useState(50);
+  useEffect(() => { setShown(50); setOpen(null); }, [st, q, from, to]);
+  // Orders entered in the ERP, by brand and order number
+  const orders = useMemo(() => {
+    const m = {};
+    ws.forEach(w => w.moves.forEach(x => {
+      if (x.type !== 'sale' || !x.invoice) return;
+      const k = `${w.brand}|${invKey(x.invoice)}`;
+      const o = m[k] = m[k] || { date: x.date, cancelled: false, items: [] };
+      if (x.void) o.cancelled = true;
+      o.items.push({ code: x.code, product: x.product, sizes: x.sizes, qty: x.qty, value: x.value });
+    }));
+    return m;
+  }, [ws]);
+  const all = brands.flatMap(b => (res.data?.list?.[b]?.parcels || []).map(p => ({ ...p, group: groupOf(p.status), order: orders[`${b}|${invKey(p.invoice)}`] })));
+  const counts = all.reduce((a, p) => { a[p.group] = (a[p.group] || 0) + 1; return a; }, {});
+  const s = normCode(q);
+  const list = all.filter(p => (st === 'all' || p.group === st) && (!s || invKey(p.invoice).includes(s) || p.cid.includes(s) || normCode(p.tracking).includes(s) || (p.order?.items || []).some(i => i.code.includes(s)) || normCode(p.items || '').includes(s)));
+  const missing = brands.filter(b => res.data?.list?.[b] && !res.data.list[b].connected);
+  const pcsOf = (p) => (p.order ? p.order.items.reduce((a, i) => a + i.qty, 0) : null);
+  return (
+    <Card>
+      <SectionHead icon={ClipboardList} title="Orders and parcels" sub="Every SteadFast parcel of this period with its order number. Click a row to see what was in the order." right={<div className="search-box"><Search size={15} /><input className="input" placeholder="Order ID, consignment or code…" value={q} onChange={e => setQ(e.target.value)} /></div>} />
+      {long ? <div className="x-empty">Choose 62 days or fewer to list every parcel</div> : res.failed ? <div className="x-empty">SteadFast could not be read right now</div> : res.loading && !res.data ? <div className="x-empty">Loading the parcels…</div> : (
+        <>
+          <div className="w-chips wr-chan">{[['all', 'All', null], ...Object.entries(PSTATUS).map(([k, [l, t]]) => [k, l, t])].map(([k, l, t]) => <button key={k} type="button" aria-pressed={st === k} className={`x-chip ${st === k ? 'on' : ''}`} onClick={() => setSt(k)}>{t && <i className={`wr-dot ${t}`} />}{l} <b>{fmtNum(k === 'all' ? all.length : counts[k] || 0)}</b></button>)}</div>
+          {missing.length > 0 && <div className="wr-note"><AlertTriangle size={17} /><span>{missing.join(' and ')}: SteadFast is not connected yet.</span></div>}
+          <div className="table-wrap w-full"><table className="erp-table wr-parcels"><thead><tr><th /><th>Order ID</th>{brands.length > 1 && <th>Brand</th>}<th>Consignment</th><th>Booked</th><th>Status</th><th className="num">COD</th><th className="num">Pieces</th><th>Products</th></tr></thead>
+            <tbody>{list.length === 0 ? <tr><td colSpan={9} className="empty">{all.length ? 'No parcel matches' : 'No SteadFast parcel in this period yet'}</td></tr> : list.slice(0, shown).map(p => {
+              const key = `${p.brand}|${p.cid}`;
+              const on = open === key;
+              const [label, tone] = PSTATUS[p.group];
+              return (
+                <React.Fragment key={key}>
+                  <tr className={`w-row ${on ? 'open' : ''}`} tabIndex={0} aria-expanded={on} onClick={() => setOpen(on ? null : key)} onKeyDown={e => { if (e.key === 'Enter') setOpen(on ? null : key); }}>
+                    <td className="wr-chev"><ChevronRight size={16} /></td>
+                    <td className="w-codecell">{p.invoice || '—'}</td>
+                    {brands.length > 1 && <td>{p.brand}</td>}
+                    <td className="w-muted">{p.cid}{p.tracking ? <small className="w-sub">{p.tracking}</small> : null}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{p.booked ? day(p.booked) : '—'}</td>
+                    <td><span className={`wr-badge ${tone}`}>{label}</span>{p.state === 'return_requests' && <span className="wr-badge red soft">Return requested</span>}</td>
+                    <td className="num">{money(p.cod)}</td>
+                    <td className="num"><b>{pcsOf(p) ?? '—'}</b></td>
+                    <td className="wr-prod">{p.order ? p.order.items.map(i => i.code).join(', ') : p.items || <span className="w-muted">Not in the ERP</span>}</td>
+                  </tr>
+                  {on && <tr className="wr-open"><td colSpan={9}>
+                    {p.order ? (
+                      <div className="wr-items">{p.order.items.map((i, k) => <div key={k}><span className="wr-items-ic"><Shirt size={18} /></span><b>{i.code}</b><span>{pName(i.product)}</span><span className="wr-items-sz">{Object.entries(i.sizes).map(([z, v]) => <i key={z}>{sizeLabel(z)} <b>{v}</b></i>)}</span><strong>{pcs(i.qty)}</strong><em>{i.value ? money(i.value) : ''}</em></div>)}
+                        <p>Entered in the ERP on {day(p.order.date, true)}{p.order.cancelled ? ' • this order was cancelled in the ERP' : ''} • COD at SteadFast {money(p.cod)}</p></div>
+                    ) : <div className="wr-items none"><p>{p.items ? <>SteadFast lists: <b>{p.items}</b>. </> : ''}Order {p.invoice || p.cid} is not in the ERP yet, so its products and sizes are not known. Orders come in through Orders → Many orders, or by themselves once the website sends them.</p></div>}
+                  </td></tr>}
+                </React.Fragment>
+              );
+            })}</tbody></table></div>
+          {list.length > shown && <button type="button" className="btn btn-ghost w-more" onClick={() => setShown(shown + 50)}>Show 50 more, {fmtNum(list.length - shown)} left</button>}
+        </>
+      )}
+    </Card>
+  );
+}
 
 // SteadFast, day by day: booked, delivered, partial, returned and the return ratio
 function SteadfastDaily({ brands, from, to }) {
@@ -97,20 +173,21 @@ function SteadfastDaily({ brands, from, to }) {
   const n = (d, k) => d.outcomes[k]?.count || 0;
   return (
     <Card>
-      <SectionHead icon={CalendarDays} title="SteadFast, day by day" sub="Parcels counted on the day they were booked. Return ratio = returned ÷ parcels that are finished (delivered, partial or returned)." />
+      <SectionHead icon={CalendarDays} title="Day by day" sub="Parcels counted on the day they were booked. Return ratio = returned ÷ parcels that are finished (delivered, partial or returned)." />
       {long ? <div className="x-empty">Choose 31 days or fewer to see every day</div> : res.failed ? <div className="x-empty">SteadFast could not be read right now</div> : (
         <div className="wr-sf one">{brands.map(b => {
           const x = res.data?.[b];
           const days = x?.days || [];
           const sum = (k) => days.reduce((a, d) => a + n(d, k), 0);
           const row = (cells, key, cls) => <tr key={key} className={cls}>{cells.map((c, i) => <td key={i} className={i ? 'num' : ''} style={i ? undefined : { whiteSpace: 'nowrap' }}>{c}</td>)}</tr>;
-          const cells = (label, get) => { const done = get('delivered') + get('partial') + get('cancelled'); const rr = ratio(get('cancelled'), done); return [label, fmtNum(get('total')), fmtNum(get('delivered')), fmtNum(get('partial')), fmtNum(get('cancelled')), fmtNum(get('pending') + get('approval')), <b key="r" className={rr === null ? '' : rr >= 20 ? 'wr-bad' : rr >= 12 ? 'wr-warn' : 'wr-good'}>{pctText(rr)}</b>]; };
+          const z = (v) => (v ? fmtNum(v) : '·');
+          const cells = (label, get) => { const done = get('delivered') + get('partial') + get('cancelled'); const rr = ratio(get('cancelled'), done); return [label, <b key="t">{z(get('total'))}</b>, z(get('delivered')), z(get('partial')), z(get('cancelled')), z(get('pending') + get('approval')), <b key="r" className={`wr-${toneOf(rr)}`}>{get('total') ? pctText(rr) : ''}</b>]; };
           return (
             <div key={b} className="wr-sf-brand">
               <div className="wr-sf-head"><b>{b}</b></div>
               {!x ? <div className="w-muted">{res.loading ? 'Loading…' : '—'}</div> : !x.connected ? <div className="wr-sf-off">Not connected yet</div> : x.error ? <div className="wr-sf-off bad">{x.error}</div> : (
                 <div className="table-wrap wr-days"><table className="erp-table"><thead><tr><th>Date</th><th className="num">Booked</th><th className="num">Delivered</th><th className="num">Partial</th><th className="num">Returned</th><th className="num">On the way</th><th className="num">Return ratio</th></tr></thead>
-                  <tbody>{days.map(d => row(cells(<><b>{day(d.date)}</b> <span className="w-muted">{weekday(d.date)}</span></>, k => n(d, k)), d.date))}</tbody>
+                  <tbody>{days.map(d => row(cells(<><b>{day(d.date)}</b> <span className="w-muted">{weekday(d.date)}</span>{n(d, 'total') ? '' : <span className="w-muted"> — nothing booked</span>}</>, k => n(d, k)), d.date, n(d, 'total') ? '' : 'wr-zero'))}</tbody>
                   <tfoot>{row(cells('Total', sum), 'total')}</tfoot></table></div>
               )}
             </div>
@@ -124,7 +201,7 @@ function SteadfastDaily({ brands, from, to }) {
 function PathaoPanel({ brands }) {
   return (
     <Card>
-      <SectionHead icon={Truck} title="Pathao" sub="Delivered, partial and returned parcels from Pathao" />
+      <SectionHead icon={Truck} title="Pathao results" sub="Delivered, partial and returned parcels from Pathao" />
       <div className="wr-sf">{brands.map(b => <div key={b} className="wr-sf-brand"><div className="wr-sf-head"><b>{b}</b></div><div className="wr-sf-off">Not connected yet — being set up</div></div>)}</div>
     </Card>
   );
@@ -321,7 +398,7 @@ export function WarehouseReport({ view = 'overview', onView = () => {} }) {
         })}</div>}
       </section>
 
-      {view === 'courier' && <><div className="wr-anchor"><CourierResults brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /></div><div className="wr-anchor"><SteadfastDaily brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /></div><div className="wr-anchor"><PathaoPanel brands={brand === 'all' ? BRANDS : [brand]} /></div></>}
+      {view === 'courier' && <div className="wr-stack"><h3 className="wr-h3"><span className="sf">SteadFast</span>{brand === 'all' ? 'Swapon\'s World and Stone Rose' : brand}</h3><CourierResults brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><ParcelList brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} ws={ws} /><SteadfastDaily brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /><h3 className="wr-h3"><span className="pa">Pathao</span>{brand === 'all' ? 'Swapon\'s World and Stone Rose' : brand}</h3><PathaoPanel brands={brand === 'all' ? BRANDS : [brand]} /></div>}
       {view === 'sales' && <div className="wr-stack"><BestSellers r={r} ws={ws} name={name} sortBy={sortBy} setSortBy={setSortBy} /></div>}
       {view === 'dispatch' && <div className="wr-stack"><CourierDispatch ws={ws} from={p.from} to={p.to} /></div>}
       {view === 'overview' && <>
@@ -406,7 +483,23 @@ export const REPORT_CSS = `
   .wr-sf-now { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; font-size: 13.5px; color: var(--muted); } .wr-sf-now b { color: var(--text-strong); } .wr-sf-off { padding: 14px; border-radius: 14px; background: #F1F4F8; color: #475569; font-weight: 600; } .wr-sf-off.bad { background: #FDECEC; color: #A11919; }
   .wr-views { display: flex; gap: 6px; padding: 6px; margin: -4px 0 16px; border-radius: 18px; background: rgba(12,32,66,.28); overflow-x: auto; } .wr-views button { flex: 1 0 auto; min-height: 46px; padding: 0 18px; border: 0; border-radius: 13px; background: transparent; color: #fff; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; white-space: nowrap; } .wr-views button:hover { background: rgba(255,255,255,.14); } .wr-views button.on { background: #fff; color: #1F4B8F; box-shadow: 0 10px 20px -12px rgba(0,0,0,.6); }
   .wr-half { min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: rgba(255,255,255,.16); color: #fff; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; } .wr-half:hover { background: rgba(255,255,255,.28); }
-  .wr-stack > .card { margin-bottom: 18px; } .wr-good { color: #15803D; } .wr-warn { color: #9A5B05; } .wr-bad { color: #C0262D; }
+  .wr-stack > .card { margin-bottom: 18px; } .wr-good { color: #15803D; } .wr-warn { color: #9A5B05; } .wr-bad { color: #C0262D; } .wr-zero td { color: #94A3B8; background: #FAFBFC; }
+  .wr-h3 { display: flex; align-items: center; gap: 12px; margin: 6px 0 14px; font-size: 19px; color: var(--text-strong); } .wr-h3 span { padding: 6px 14px; border-radius: 999px; font-size: 14px; font-weight: 800; color: #fff; } .wr-h3 .sf { background: #16A34A; } .wr-h3 .pa { background: #E11D48; }
+  .wr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; margin-bottom: 18px; }
+  .wr-kb { padding: 20px 22px 18px; border-radius: 28px; background: #fff; border: 1px solid var(--border); box-shadow: 0 18px 40px -28px rgba(15,37,71,.45); } .wr-kb > header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; } .wr-kb > header > div { flex: 1; min-width: 0; } .wr-kb > header b { display: block; font-size: 18px; color: var(--text-strong); } .wr-kb > header small { font-size: 13.5px; color: var(--muted); }
+  .wr-kb-logo { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; background: #FBE5E6; font-weight: 800; color: #3A4049; } .wr-kb.sr .wr-kb-logo { background: #E5E8EC; } .wr-kb-logo img { width: 70%; }
+  .wr-kb-rate { display: grid; place-items: center; width: 70px; height: 70px; border-radius: 50%; background: conic-gradient(#16A34A calc(var(--r, 0) * 1%), #E7EDF4 0); } .wr-kb-rate { background: radial-gradient(circle, #fff 58%, transparent 59%), #DCFCE7; } .wr-kb-rate b { font-size: 18px !important; color: #15803D !important; line-height: 1; } .wr-kb-rate small { font-size: 11px !important; margin-top: -10px; }
+  .wr-kb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; } .wr-kb-wait { padding: 30px; text-align: center; color: var(--muted); }
+  .wr-kt { padding: 13px 14px; border-radius: 18px; background: #F8FAFC; border: 1px solid #E8EDF3; box-shadow: 0 6px 14px -12px rgba(15,37,71,.5); } .wr-kt small { display: block; font-size: 12.5px; color: #5B6B80; } .wr-kt b { display: block; font-family: var(--font-num); font-size: 25px; line-height: 1.25; color: var(--text-strong); } .wr-kt em { font-style: normal; font-size: 12px; color: #5B6B80; }
+  .wr-kt.navy { background: #EEF3FB; border-color: #D5E1F3; } .wr-kt.green b { color: #15803D; } .wr-kt.green { background: #F0FAF3; border-color: #CDEBD6; } .wr-kt.amber b { color: #9A5B05; } .wr-kt.amber { background: #FFF8EB; border-color: #F4E0B5; } .wr-kt.red b { color: #C0262D; } .wr-kt.red { background: #FFF3F3; border-color: #F5D0D0; } .wr-kt.blue b { color: #1D4ED8; } .wr-kt.blue { background: #F1F6FF; border-color: #D3E2FB; }
+  .wr-kt.zero { background: #FAFBFC; border-color: #EEF2F6; box-shadow: none; } .wr-kt.zero b { color: #B6C1CE; } .wr-kt.zero em { color: #A3AFBD; }
+  .wr-kt.ratio { background: #fff; border: 1.5px dashed #CBD5E1; } .wr-kt.ratio.good b { color: #15803D; } .wr-kt.ratio.warn b { color: #9A5B05; } .wr-kt.ratio.bad b { color: #C0262D; }
+  .wr-kb-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px dashed #E2E8F0; } .wr-kb-now span { font-size: 13px; font-weight: 700; color: var(--muted); margin-right: 4px; } .wr-kb-now i { font-style: normal; font-size: 13px; padding: 6px 12px; border-radius: 999px; background: #F1F5F9; color: #334155; } .wr-kb-now i b { color: var(--text-strong); }
+  .wr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 2px; } .wr-dot.green, .wr-badge.green { background: #DCFCE7; } .wr-dot.green { background: #16A34A; } .wr-dot.amber { background: #D97706; } .wr-dot.red { background: #DC2626; } .wr-dot.blue { background: #2563EB; } .wr-dot.gray { background: #94A3B8; }
+  .wr-badge { display: inline-block; padding: 4px 10px; margin: 2px 4px 2px 0; border-radius: 999px; font-size: 12.5px; font-weight: 700; white-space: nowrap; } .wr-badge.green { color: #166534; } .wr-badge.amber { background: #FEF3C7; color: #92400E; } .wr-badge.red { background: #FEE2E2; color: #991B1B; } .wr-badge.red.soft { background: #fff; border: 1px solid #FCA5A5; } .wr-badge.blue { background: #DBEAFE; color: #1E40AF; } .wr-badge.gray { background: #EEF2F6; color: #334155; }
+  .wr-parcels td { vertical-align: middle; } .wr-chev svg { transition: transform .2s; color: #94A3B8; } .wr-parcels tr.open .wr-chev svg { transform: rotate(90deg); color: #1D4ED8; } .wr-parcels tr.open td { background: #F1F6FF; } .wr-prod { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wr-open > td { padding: 0 !important; background: #F8FAFD !important; } .wr-items { display: grid; gap: 8px; padding: 14px 18px 16px 46px; } .wr-items > div { display: grid; grid-template-columns: 36px 100px minmax(90px, 1fr) minmax(150px, 2fr) 80px 90px; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 14px; background: #fff; border: 1px solid #E6ECF4; box-shadow: 0 6px 14px -12px rgba(15,37,71,.5); }
+  .wr-items-ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #E3EDFB; color: #1F4B8F; } .wr-items b { font-family: var(--font-num); } .wr-items-sz { display: flex; flex-wrap: wrap; gap: 6px; } .wr-items-sz i { font-style: normal; font-size: 12.5px; padding: 3px 9px; border-radius: 8px; background: #F1F5F9; } .wr-items strong { text-align: right; } .wr-items em { font-style: normal; text-align: right; color: var(--muted); } .wr-items p { margin: 2px 0 0; font-size: 13px; color: var(--muted); } .wr-items.none p { font-size: 14px; color: #475569; }
   .wr-rank { display: grid; gap: 8px; } .wr-rank button { display: grid; grid-template-columns: 40px minmax(160px, 1.2fr) minmax(80px, 2fr) 130px; gap: 14px; align-items: center; padding: 12px 16px; border: 1px solid var(--border); border-radius: 16px; background: #fff; font: inherit; text-align: left; cursor: pointer; transition: border-color .2s, box-shadow .2s; } .wr-rank button:hover { border-color: #9BBBEA; } .wr-rank button.on { border-color: #2F6BD0; box-shadow: 0 0 0 3px rgba(47,107,208,.18); }
   .wr-rank-no { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #E3EDFB; color: #1F4B8F; font-family: var(--font-num); font-weight: 800; } .wr-rank button:first-child .wr-rank-no { background: #F5C451; color: #5A3B00; } .wr-rank button:nth-child(2) .wr-rank-no { background: #D5DCE6; color: #334155; } .wr-rank button:nth-child(3) .wr-rank-no { background: #E9B98C; color: #5A2E06; }
   .wr-rank-name b { display: block; font-size: 15px; color: var(--text-strong); } .wr-rank-name small { font-size: 12.5px; color: var(--muted); } .wr-rank-bar { height: 10px; border-radius: 10px; background: #EEF2F7; overflow: hidden; } .wr-rank-bar i { display: block; height: 100%; border-radius: 10px; background: #2F6BD0; transition: width .6s var(--ease); } .wr-rank-val { text-align: right; } .wr-rank-val b { display: block; font-family: var(--font-num); font-size: 16px; color: var(--text-strong); } .wr-rank-val small { color: var(--muted); }
@@ -415,6 +508,6 @@ export const REPORT_CSS = `
   .wr button:focus-visible { outline: 3px solid #9CC2FF; outline-offset: 2px; }
   @media (max-width: 1320px) { .wr-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 1100px) { .wr-two, .wr-two.wide { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 760px) { .wr-rank button { grid-template-columns: 34px 1fr auto; } .wr-rank-bar { grid-column: 1 / -1; order: 5; } .wr-views { margin-top: 0; } .wr-views button { padding: 0 13px; font-size: 14px; } .wr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 18px; background: #DDE5F0; } .wr-switch button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-weight: 700; cursor: pointer; } .wr-switch button.on { background: #fff; color: #1F4B8F; box-shadow: var(--shadow); }
+  @media (max-width: 760px) { .wr-kpis { grid-template-columns: minmax(0, 1fr); } .wr-kb { padding: 16px; border-radius: 22px; } .wr-kb-rate { width: 56px; height: 56px; } .wr-items { padding: 12px; } .wr-items > div { grid-template-columns: 32px 1fr auto; } .wr-items-sz { grid-column: 1 / -1; } .wr-items em { display: none; } .wr-rank button { grid-template-columns: 34px 1fr auto; } .wr-rank-bar { grid-column: 1 / -1; order: 5; } .wr-views { margin-top: 0; } .wr-views button { padding: 0 13px; font-size: 14px; } .wr-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 18px; background: #DDE5F0; } .wr-switch button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 0; border-radius: 13px; background: transparent; color: #334155; font: inherit; font-weight: 700; cursor: pointer; } .wr-switch button.on { background: #fff; color: #1F4B8F; box-shadow: var(--shadow); }
     .wr-top { padding: 18px 14px; border-radius: 26px; } .wr-head h2 { font-size: 25px; } .wr-pills { width: 100%; } .wr-pills button { flex: 1 0 auto; padding: 0 11px; font-size: 13.5px; } .wr-step, .wr-acts, .wr-dates { width: 100%; } .wr-step b { flex: 1; } .wr-acts button { flex: 1; justify-content: center; } .wr-dates .input { flex: 1; width: auto; min-width: 0; } .wr-cards { gap: 10px; } .wr-cards > * { flex-direction: column; align-items: flex-start; gap: 9px; padding: 14px; border-radius: 18px; } .wr-cards b { font-size: 19px; } .wr-ic { width: 40px; height: 40px; } }
 `;

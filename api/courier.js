@@ -1,5 +1,5 @@
 // GET /api/courier?from=2026-12-01&to=2026-12-21 — how the brands' courier parcels turned out.
-// Add &daily=1 for the same figures day by day (31 days at most).
+// Add &daily=1 for the same figures day by day (31 days at most), or &list=1 for every parcel with its order number.
 // Only totals come back (counts and taka), never a customer's name, phone or address.
 // The courier keys live in Vercel's Environment Variables, never in this code:
 //   STEADFAST_SW_API_KEY, STEADFAST_SW_SECRET_KEY  (Swapon's World)
@@ -8,6 +8,16 @@ const STEADFAST = 'https://portal.packzy.com/api/v1';
 const BRANDS = { "Swapon's World": 'SW', 'Stone Rose': 'SR' };
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const config = { maxDuration: 30 };
+const DB = 'https://ndaxzdzkotubloaehpqe.supabase.co/rest/v1/tasks';
+const DB_KEY = 'sb_publishable_SyY1YxpTqsdD0-azaXRQiw_yJMnC4bO';
+const STATES = ['in_review', 'delivery_processing', 'cod_processing', 'return_requests'];
+// A parcel without the customer's name, phone or address
+const parcel = (p, brand, state) => ({
+  brand, cid: String(p.consignment_id ?? p.id ?? ''), invoice: String(p.invoice ?? ''), tracking: String(p.tracking_code ?? ''),
+  status: String(p.status ?? p.delivery_status ?? '').toLowerCase(), cod: Number(p.cod_amount) || 0,
+  booked: String(p.created_at ?? '').slice(0, 10), updated: String(p.updated_at ?? ''), state,
+  ...(p.item_description ? { items: String(p.item_description).slice(0, 200) } : {}),
+});
 const addDay = (d, k) => new Date(Date.parse(`${d}T00:00:00Z`) + k * 864e5).toISOString().slice(0, 10);
 // Runs the jobs a few at a time so SteadFast is not flooded
 async function few(jobs, n = 8) {
@@ -41,6 +51,38 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'GET only' });
   const { from, to } = req.query || {};
   if (!DAY.test(from || '') || !DAY.test(to || '') || from > to) return res.status(422).json({ error: 'from and to must be dates, from not after to' });
+  if (req.query.list) {
+    const days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
+    if (days > 62) return res.status(422).json({ error: 'the parcel list is for 62 days at most' });
+    const out = {}; let fields = null;
+    await Promise.all(Object.entries(BRANDS).map(async ([brand, tag]) => {
+      const b = out[brand] = { connected: true, parcels: [] };
+      await Promise.all(STATES.map(async (state) => {
+        for (let page = 1; page <= 30; page += 1) {
+          const r = await steadfast(tag, `/parcel_states/${state}?page=${page}&per_page=100`);
+          if (r.missing) { b.connected = false; return; }
+          if (r.error) { b.error = r.error; return; }
+          const list = Array.isArray(r.data.data) ? r.data.data : [];
+          if (!fields && list[0]) fields = Object.keys(list[0]);
+          list.forEach((p) => b.parcels.push(parcel(p, brand, state)));
+          if (!list.length || page >= Number(r.data.meta?.last_page || 1)) break;
+        }
+      }));
+    }));
+    // Parcels SteadFast reported through the webhook, including the finished ones
+    try {
+      const rows = await fetch(`${DB}?select=title,time&role=eq.cx:steadfast&time=gte.${from}&time=lte.${to}&limit=20000`, { headers: { apikey: DB_KEY, Authorization: `Bearer ${DB_KEY}` } }).then((r) => r.json());
+      (Array.isArray(rows) ? rows : []).forEach((row) => {
+        const x = JSON.parse(row.title); const b = out[x.brand]; if (!b) return;
+        const live = b.parcels.find((p) => p.cid === x.cid);
+        if (live) { if ((x.updated || '') > (live.updated || '')) Object.assign(live, { status: x.status || live.status, updated: x.updated }); }
+        else b.parcels.push({ brand: x.brand, cid: x.cid, invoice: x.invoice, tracking: x.tracking || '', status: x.status || '', cod: x.cod || 0, booked: row.time, updated: x.updated || '', state: '' });
+      });
+    } catch { /* the live list is still shown */ }
+    Object.values(out).forEach((b) => { b.parcels = b.parcels.filter((p) => !p.booked || (p.booked >= from && p.booked <= to)).sort((x, y) => (y.booked + y.cid).localeCompare(x.booked + x.cid)); });
+    res.setHeader('Cache-Control', 's-maxage=120, stale-while-revalidate=300');
+    return res.status(200).json({ from, to, list: out, fields });
+  }
   if (req.query.daily) {
     const days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
     if (days > 31) return res.status(422).json({ error: 'daily figures are for 31 days at most' });

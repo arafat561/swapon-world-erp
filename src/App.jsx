@@ -945,7 +945,7 @@ export default function App() {
       let q = supabase.from(table).select('*');
       // Call-center reports are large, encrypted rows read only by /callcenter — skip them here.
       // Warehouse entries grow by hundreds a day, so fetchStockRows reads those separately.
-      if (table === 'tasks') q = q.or('role.is.null,and(role.neq.rec:cc_day,role.not.like.rec:wh_*)');
+      if (table === 'tasks') q = q.or('role.is.null,and(role.neq.rec:cc_day,role.not.like.rec:wh_*,role.not.like.cx:*)'); // cx: courier parcels, read through /api/courier
       const { data, error } = await q.order(orderCol, { ascending: false }).range(from, from + 999);
       if (error) { if (from === 0) return null; break; }
       out.push(...data);
