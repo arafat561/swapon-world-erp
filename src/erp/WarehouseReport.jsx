@@ -6,6 +6,44 @@ import { BRANDS, normCode, sortSizes } from './stock.js';
 import { buildReport, periodOf, addDays, daysIn, sizesOfRows, reportPage } from './report.js';
 import { printPage } from './labels.js';
 
+// SteadFast's own figures for the parcels booked in the period: delivered, partial, returned …
+const OUTCOME = { delivered: ['Delivered', 'green'], partial_delivered: ['Partial delivery', 'amber'], cancelled: ['Returned / cancelled', 'red'], pending: ['On the way', 'blue'], hold: ['On hold', 'gray'], in_review: ['In review', 'gray'], unknown: ['Unknown', 'gray'] };
+const NOW = { in_review: 'In review', delivery_processing: 'Being delivered', cod_processing: 'Money on the way', return_requests: 'Return requests' };
+const label = (k) => OUTCOME[k]?.[0] || NOW[k] || k.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+function CourierResults({ brands, from, to }) {
+  const [res, setRes] = useState({ loading: true });
+  useEffect(() => {
+    let live = true;
+    setRes(r => ({ ...r, loading: true }));
+    fetch(`/api/courier?from=${from}&to=${to}`).then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then(j => { if (live) setRes({ data: j }); }).catch(() => { if (live) setRes({ failed: true }); });
+    return () => { live = false; };
+  }, [from, to]);
+  return (
+    <Card>
+      <SectionHead icon={Truck} title="SteadFast results" sub="How the parcels booked in this period turned out, straight from SteadFast" />
+      {res.failed ? <div className="x-empty">SteadFast could not be read right now. Try Refresh later.</div> : (
+        <div className="wr-sf">{brands.map(b => {
+          const x = res.data?.brands?.[b]?.steadfast;
+          const out = Object.entries(x?.outcomes || {}).filter(([, v]) => v.count);
+          const all = out.reduce((a, [, v]) => a + v.count, 0);
+          return (
+            <div key={b} className="wr-sf-brand">
+              <div className="wr-sf-head"><b>{b}</b>{x?.successRate !== null && x?.successRate !== undefined && <span>Success rate <b>{x.successRate}%</b></span>}</div>
+              {!x ? <div className="w-muted">{res.loading ? 'Loading…' : '—'}</div>
+                : !x.connected ? <div className="wr-sf-off">Not connected yet</div>
+                  : x.error ? <div className="wr-sf-off bad">{x.error}</div>
+                    : <>
+                      {out.length === 0 ? <div className="w-muted">No SteadFast parcel booked in this period</div> : <div className="wr-sf-grid">{out.map(([k, v]) => <div key={k} className={`wr-sf-o ${OUTCOME[k]?.[1] || 'gray'}`}><small>{label(k)}</small><b>{fmtNum(v.count)}</b><em>{all ? `${Math.round((v.count / all) * 100)}%` : ''}{v.cod ? ` • ${money(v.cod)}` : ''}</em></div>)}</div>}
+                      {Object.keys(x.now || {}).length > 0 && <div className="wr-sf-now"><span>Right now:</span>{Object.entries(x.now).map(([k, v]) => <span key={k}>{label(k)} <b>{fmtNum(v.count)}</b></span>)}</div>}
+                    </>}
+            </div>
+          );
+        })}</div>
+      )}
+    </Card>
+  );
+}
+
 const PERIODS = [['day', 'Daily'], ['week', 'Weekly'], ['half', '15 days'], ['month', 'Monthly'], ['custom', 'Choose dates']];
 const CHANNELS = [['out', 'All that went out'], ['online', 'Online sale'], ['shop', 'To shops'], ['office', 'Head office'], ['other', 'Others'], ['back', 'Returned'], ['in', 'Received']];
 const WHERE = { shop: 'Shop', office: 'Head office', other: 'Others' };
@@ -158,6 +196,8 @@ export function WarehouseReport() {
         </Card>
       </div>
 
+      <div className="wr-anchor"><CourierResults brands={brand === 'all' ? BRANDS : [brand]} from={p.from} to={p.to} /></div>
+
       <div ref={table} className="wr-anchor">
         <Card>
           <SectionHead icon={Shirt} title="Products, size by size" sub={split ? 'Every code that went out, and what came back' : `Codes: ${CHANNELS.find(c => c[0] === channel)[1].toLowerCase()}`} right={<div className="search-box"><Search size={15} /><input className="input" placeholder="Search a code…" value={q} onChange={e => setQ(e.target.value)} /></div>} />
@@ -214,6 +254,11 @@ export const REPORT_CSS = `
   .wr .erp-table th, .wr .erp-table td { padding-left: 10px; padding-right: 10px; } .wr-chan { margin-bottom: 14px; } .wr tfoot td { font-weight: 800; background: #E9EEF5; }
   .wr-cat td { background: #E3EDFB !important; color: #1E3A63; font-weight: 800; font-size: 14px; } .wr-days { max-height: 420px; overflow: auto; }
   .wr-places > div { display: grid; grid-template-columns: 100px 1fr auto; gap: 12px; align-items: center; padding: 13px 4px; border-bottom: 1px solid #EEF2F7; font-size: 14.5px; } .wr-places span:first-child { color: var(--muted); font-size: 13.5px; } .wr-places strong { font-family: var(--font-num); } .wr-places strong span { color: inherit !important; font-size: inherit !important; }
+  .wr-sf { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; } .wr-sf-brand { padding: 16px 18px; border: 1px solid var(--border); border-radius: 20px; background: #FAFBFD; }
+  .wr-sf-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 15.5px; } .wr-sf-head span { font-size: 13.5px; color: var(--muted); } .wr-sf-head span b { color: #15803D; font-size: 15px; }
+  .wr-sf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; } .wr-sf-o { padding: 12px 14px; border-radius: 16px; background: #fff; border: 1px solid var(--border); } .wr-sf-o small { display: block; font-size: 13px; color: var(--muted); } .wr-sf-o b { display: block; font-family: var(--font-num); font-size: 24px; line-height: 1.25; } .wr-sf-o em { font-style: normal; font-size: 12.5px; color: var(--muted); }
+  .wr-sf-o.green b { color: #15803D; } .wr-sf-o.amber b { color: #9A5B05; } .wr-sf-o.red b { color: #C0262D; } .wr-sf-o.blue b { color: #1D4ED8; }
+  .wr-sf-now { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; font-size: 13.5px; color: var(--muted); } .wr-sf-now b { color: var(--text-strong); } .wr-sf-off { padding: 14px; border-radius: 14px; background: #F1F4F8; color: #475569; font-weight: 600; } .wr-sf-off.bad { background: #FDECEC; color: #A11919; }
   .wr button:focus-visible { outline: 3px solid #9CC2FF; outline-offset: 2px; }
   @media (max-width: 1320px) { .wr-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 1100px) { .wr-two, .wr-two.wide { grid-template-columns: minmax(0, 1fr); } }
